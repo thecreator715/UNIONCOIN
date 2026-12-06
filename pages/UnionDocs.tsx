@@ -23,14 +23,15 @@ const UnionDocs: React.FC = () => {
   const [pg, setPg] = useState(0);
   const [zoom, setZoom] = useState<number | null>(null); // null = fit width
   const [side, setSide] = useState(true);
-  const [full, setFull] = useState(false);
+  const [full, setFull] = useState(true);
   const [fit, setFit] = useState(0.8);
+  const [fitW, setFitW] = useState(0.8);
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const doc = DOCS[di];
 
   useLayoutEffect(() => {
-    const f = () => { if (box.current) setFit(Math.max(0.3, Math.min(1.6, (box.current.clientWidth - 24) / PW))); };
+    const f = () => { const e = box.current; if (!e) return; const w = (e.clientWidth - 24) / PW, h = (e.clientHeight - 24) / PH; setFitW(Math.max(0.3, Math.min(2, w))); setFit(Math.max(0.2, Math.min(2, w, h))); };
     f(); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f);
   }, [side, full]);
   useEffect(() => { if (!full) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setFull(false); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [full]);
@@ -72,7 +73,7 @@ const UnionDocs: React.FC = () => {
             <button className={btn} onClick={() => setZoom(Math.max(0.3, scale - 0.1))}><ZoomOut size={15} /></button>
             <span className="text-xs text-zinc-300 w-10 text-center">{Math.round(scale * 100)}%</span>
             <button className={btn} onClick={() => setZoom(Math.min(2, scale + 0.1))}><ZoomIn size={15} /></button>
-            <button className={btn} onClick={() => setZoom(null)} title="Fit width"><MoveHorizontal size={15} /></button>
+            <button className={btn} onClick={() => setZoom(zoom === null ? fitW : null)} title={zoom === null ? 'Fit width' : 'Fit whole page'}><MoveHorizontal size={15} /></button>
             <button className={btn} onClick={() => { setFull(f => !f); setZoom(null); }} title={full ? 'Exit full page (Esc)' : 'Fill the page'}>{full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
           </div>
         </div>
@@ -83,8 +84,8 @@ const UnionDocs: React.FC = () => {
             </div>
           )}
           <div ref={box} className="flex-1 min-w-0 relative">
-            <div ref={scroller} className="absolute inset-0 overflow-auto p-3" style={{ background: '#1a1c26' }}>
-              <div style={{ width: PW * scale, height: PH * scale, margin: '0 auto', boxShadow: '0 10px 40px rgba(0,0,0,.55)' }}>
+            <div ref={scroller} className="absolute inset-0 overflow-auto p-3 flex" style={{ background: '#1a1c26' }}>
+              <div style={{ width: PW * scale, height: PH * scale, margin: 'auto', flexShrink: 0, boxShadow: '0 10px 40px rgba(0,0,0,.55)' }}>
                 <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: PW, height: PH }}>
                   <Sheet doc={doc} page={doc.pages[pg]} n={pg + 1} />
                 </div>
