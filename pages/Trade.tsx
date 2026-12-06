@@ -16,6 +16,7 @@ const pf = (v: unknown) => { const n = typeof v === 'string' ? parseFloat(v) : t
 const amt = (x: any): number | null => (typeof x === 'string' ? Number(x) / 1e6 : x && typeof x === 'object' ? pf(x.value) : null);
 const fmt = (n: number | null, d = 6) => (n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: d }));
 
+const REWARD_WALLET = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
 const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) => {
   const { network, cfg, isLuma, stats, request } = useChain();
   const [disc, setDisc] = useState<Record<string, string[]>>({});
@@ -57,6 +58,7 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
 
   useEffect(() => { setQi(0); setFlip(false); const ws = loadWallets(network); setWallets(ws); const a = activeAddress(network); setWAddr(ws.find((x) => x.address === a)?.address ?? ws[0]?.address ?? null); }, [network]);
   const wallet = wallets.find((x) => x.address === wAddr) || null;
+  const isRewardWallet = !!wallet && toClassic(wallet.address) === REWARD_WALLET;
   const quote = quotes[Math.min(qi, quotes.length - 1)];
   const from = flip ? quote : union, to = flip ? union : quote;
 
@@ -115,8 +117,8 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
     } else if (price) { out = flip ? n / price : n * price; spot = flip ? 1 / price : price; route = 'Order book'; }
     if (out == null) return null;
     const unionSwapped = toUnion ? out : n;
-    return { out, impact, spot, exec: out / n, feePaid, depth, route, reward: unionSwapped * 0.01 };
-  }, [n, pool, flip, price]);
+    return { out, impact, spot, exec: out / n, feePaid, depth, route, reward: isRewardWallet ? 0 : unionSwapped * 0.01 };
+  }, [n, pool, flip, price, isRewardWallet]);
 
 
   const loadBals = useCallback(async () => {
@@ -173,7 +175,7 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
       step(2, 'ok'); step(3, 'run');
       const fin = await waitValidated(request, r.hash);
       if (fin === 'tecKILLED') fail(3, 'Nothing could be filled at your price limit (the pool price moved or liquidity is thin). Nothing was swapped; raise slippage or try a smaller amount.');
-      else if (fin === 'tesSUCCESS') { setProc((p) => p && { ...p, steps: p.steps.map((x) => ({ ...x, s: 'ok' as const })), done: true, ok: true, msg: `Swapped ${fmt(n, 4)} ${from.sym} for ${to.sym}. Your 1% reward on this swap is ${fmt(est.reward, 4)} ${union.sym} (shown as an estimate; automatic payout is not switched on yet).`, hash: r.hash }); loadBals(); load(); }
+      else if (fin === 'tesSUCCESS') { setProc((p) => p && { ...p, steps: p.steps.map((x) => ({ ...x, s: 'ok' as const })), done: true, ok: true, msg: `Swapped ${fmt(n, 4)} ${from.sym} for ${to.sym}. ${isRewardWallet ? 'No reward: this is the reward wallet.' : `Your 1% reward on this swap is ${fmt(est.reward, 4)} ${union.sym} (shown as an estimate; automatic payout is not switched on yet).`}`, hash: r.hash }); loadBals(); load(); }
       else if (fin) fail(3, `Ledger result: ${fin}. No funds were swapped.`);
       else fail(3, 'Not confirmed yet. Check your balance in a moment.');
     } catch (e: any) { fail(1, e?.message || 'Swap failed'); }
@@ -230,7 +232,7 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
                   ['Route', est?.route ?? '—'],
                 ] as [string, string][]).map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-3"><span>{k}</span><span className={`text-right ${k === 'Price impact' && est?.impact != null && est.impact > 3 ? 'text-rose-400' : 'text-zinc-300'}`} style={MONO}>{v}</span></div>))}
-                <div className="flex justify-between gap-3 pt-1.5 border-t border-white/[0.06]"><span className="text-emerald-400 font-bold">1% UNION reward</span><span className="text-emerald-400 text-right" style={MONO}>{est ? `${fmt(est.reward, 6)} ${union.sym}` : '—'}</span></div>
+                <div className="flex justify-between gap-3 pt-1.5 border-t border-white/[0.06]"><span className="text-emerald-400 font-bold">1% UNION reward</span><span className="text-emerald-400 text-right" style={MONO}>{isRewardWallet ? 'Skipped (reward wallet)' : est ? `${fmt(est.reward, 6)} ${union.sym}` : '—'}</span></div>
                 {est?.impact != null && est.impact > 3 && <div className="text-rose-400">High price impact — the pool is thin for this size. Consider a smaller amount.</div>}
                 {est && n > 0 && Number(slip) / 100 < (est.impact ?? 0) / 100 && <div className="text-amber-400">Your slippage is below the price impact, so this swap would likely be refused.</div>}
               </div>
