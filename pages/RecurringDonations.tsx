@@ -146,8 +146,8 @@ const RecurringDonations: React.FC<Props> = ({ plans, onAddPlan }) => {
   return (
     <div className="space-y-4 pb-10">
       <Hero eyebrow={<><Globe className="w-3 h-3" /> Global relief initiative</>}
-        title={<>Monthly <span className="gradient-text">Impact</span></>}
-        subtitle="Join the vanguard of recurring donors. Your monthly pledge provides consistent essentials to children in need while building your UnionCoin legacy."
+        title={<>Card <span className="gradient-text">Plans</span></>}
+        subtitle="Optional card-based monthly giving through Stripe. Wallet auto-pay lives in Automated Donations above."
         right={<div className="w-20 h-20 rounded-3xl bg-brand grid place-items-center text-white" style={{ boxShadow: '0 0 40px -8px var(--primary-glow)' }}><CreditCard className="w-9 h-9" /></div>} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

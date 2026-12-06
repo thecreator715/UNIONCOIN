@@ -287,7 +287,7 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
           </div>
           <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3">
             <p className="flex items-center gap-2 text-white font-bold text-sm mb-1"><RefreshCcw className="w-4 h-4 text-primary" /> Recurring gifts</p>
-            <p className="text-xs text-zinc-400 leading-relaxed">Recurring gifts are XRP/LUMA only. Monthly plans are tracked on the Monthly Donations page.</p>
+            <p className="text-xs text-zinc-400 leading-relaxed">Recurring gifts are XRP/LUMA only. Auto-pay plans are managed on the Automated Donations page.</p>
           </div>
           <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3">
             <p className="flex items-center gap-2 text-white font-bold text-sm mb-1"><Send className="w-4 h-4 text-primary" /> PayPal gifts</p>

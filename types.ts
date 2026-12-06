@@ -24,7 +24,7 @@ export interface Donation {
 export interface RecurringDonation {
   id: string;
   amount: number;
-  frequency: 'weekly' | 'monthly' | 'yearly';
+  frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
   currency: 'XRP' | 'UnionCoin' | 'PayPal' | 'LOVE' | 'USDM';
   charity: string;
   startDate: string;
@@ -35,6 +35,8 @@ export interface RecurringDonation {
   nextTs?: number;
   lastHash?: string;
   lastError?: string;
+  paidCount?: number;
+  totalPaid?: number;
 }
 
 export interface ManualPayment {

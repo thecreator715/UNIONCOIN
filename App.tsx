@@ -21,6 +21,7 @@ import Portfolio from './pages/Portfolio';
 import NetworkPage from './pages/NetworkPage';
 import LumaNetworkPage from './pages/LumaNetworkPage';
 import { useChain } from './chain/ChainContext';
+import AutomatedDonations from './pages/AutomatedDonations';
 import { sendNative } from './services/autopay';
 import { recordDonation } from './services/donations';
 import WalletPage from './pages/WalletPage';
@@ -41,7 +42,7 @@ const NAV: { title: string; items: { id: PageId; label: string; icon: React.Comp
     items: [
       { id: 'charity', label: 'Charity', icon: Heart },
       { id: 'events', label: 'Deployments', icon: CalendarDays },
-      { id: 'recurring', label: 'Monthly Donations', icon: RefreshCcw },
+      { id: 'recurring', label: 'Automated Donations', icon: RefreshCcw },
       { id: 'volunteer', label: 'Become a Hero', icon: HandHeart },
       { id: 'help-me', label: 'Help Me', icon: MapPin },
     ],
@@ -115,6 +116,8 @@ const App: React.FC = () => {
     });
   };
   const handleAddRecurring = (plan: RecurringDonation) => setState((p) => ({ ...p, recurringPlans: [...p.recurringPlans, plan] }));
+  const handlePlanPatch = (id: string, patch: Partial<RecurringDonation>) => setState((p) => ({ ...p, recurringPlans: p.recurringPlans.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
+  const handlePlanRemove = (id: string) => setState((p) => ({ ...p, recurringPlans: p.recurringPlans.filter((x) => x.id !== id) }));
   const handleAddUnprocessed = (pay: ManualPayment) => setState((p) => ({ ...p, unprocessedPayments: [pay, ...p.unprocessedPayments] }));
   const handleProcessPayment = (id: string) => setState((p) => ({ ...p, unprocessedPayments: p.unprocessedPayments.map((x) => (x.id === id ? { ...x, status: 'sent' } : x)) }));
   const handleCreateEvent = (e: CharityEvent) => setState((p) => ({ ...p, events: [e, ...p.events] }));
@@ -132,7 +135,8 @@ const App: React.FC = () => {
       try {
         const sent = await sendNative(chainCtx.request, net, chainCtx.cfg.donationAddress, due.amount);
         recordDonation({ network: net, method: 'XRP', amount: due.amount, recurring: true, planId: due.id, hash: sent.hash }).catch(() => {});
-        setState((p) => ({ ...p, recurringPlans: p.recurringPlans.map((x) => x.id === due.id ? { ...x, nextTs: Date.now() + 30 * 24 * 60 * 60 * 1000, nextDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(), lastHash: sent.hash, lastError: undefined } : x) }));
+        const step = (due.frequency === 'daily' ? 1 : 30) * 24 * 60 * 60 * 1000;
+        setState((p) => ({ ...p, recurringPlans: p.recurringPlans.map((x) => x.id === due.id ? { ...x, nextTs: Date.now() + step, nextDate: new Date(Date.now() + step).toLocaleDateString(), lastHash: sent.hash, lastError: undefined, paidCount: (x.paidCount || 0) + 1, totalPaid: (x.totalPaid || 0) + due.amount } : x) }));
       } catch (e: any) {
         setState((p) => ({ ...p, recurringPlans: p.recurringPlans.map((x) => x.id === due.id ? { ...x, autoPay: false, lastError: String(e.message || e) } : x) }));
       }
@@ -148,7 +152,7 @@ const App: React.FC = () => {
       case 'volunteer': return <Volunteer userName={state.userName} />;
       case 'tokens': return <Tokens theme={state.theme} />;
       case 'badges': return <BadgesPage stats={state.stats} theme={state.theme} />;
-      case 'recurring': return <RecurringDonations plans={state.recurringPlans} unprocessed={state.unprocessedPayments} onAddPlan={handleAddRecurring} onAddUnprocessed={handleAddUnprocessed} onProcess={handleProcessPayment} />;
+      case 'recurring': return <AutomatedDonations plans={state.recurringPlans} onAdd={handleAddRecurring} onPatch={handlePlanPatch} onRemove={handlePlanRemove} card={<RecurringDonations plans={state.recurringPlans.filter((x) => !x.network)} unprocessed={state.unprocessedPayments} onAddPlan={handleAddRecurring} onAddUnprocessed={handleAddUnprocessed} onProcess={handleProcessPayment} />} />;
       case 'events': return <Events events={state.events} onCreateEvent={handleCreateEvent} onSelectEvent={(id) => setPage('event-profile', id)} />;
       case 'event-profile': return <EventProfile event={state.events.find((e) => e.id === state.selectedEventId)} onDonate={handleNewDonation} />;
       case 'about': return <About onNavigate={(p) => setPage(p as PageId)} />;
