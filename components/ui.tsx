@@ -115,15 +115,15 @@ export const fmtBig = (t: number | null, d = 2) =>
 export const fmtPrice = (t: number | null) => (t == null ? '—' : t < 1e-4 ? t.toExponential(2) : t < 1 ? t.toFixed(6) : t.toFixed(4));
 
 /** LOCKSAFE-style glass panel with gradient hairline, title row and flexible body. */
-export const Panel: React.FC<{ title: string; meta?: React.ReactNode; icon?: React.ReactNode; className?: string; children: React.ReactNode }> =
-  ({ title, meta, icon, className = '', children }) => (
+export const Panel: React.FC<{ title: string; meta?: React.ReactNode; icon?: React.ReactNode; className?: string; fill?: boolean; children: React.ReactNode }> =
+  ({ title, meta, icon, className = '', fill, children }) => (
     <section className={`surface hairline relative overflow-hidden flex flex-col min-h-0 ${className}`}>
       <div className="absolute left-5 right-5 top-0 h-px" style={{ background: 'linear-gradient(90deg,transparent,rgb(var(--primary-rgb)/.7),rgb(var(--accent-rgb)/.6),transparent)' }} />
       <header className="flex items-center justify-between gap-3 px-5 pt-4 pb-3 shrink-0">
         <h3 className="flex items-center gap-2 text-sm font-extrabold text-white tracking-tight">{icon}{title}</h3>
         {meta && <span className="text-[10px] tracking-[0.16em] uppercase text-zinc-500 font-bold truncate">{meta}</span>}
       </header>
-      <div className="flex-1 min-h-0 px-5 pb-5">{children}</div>
+      <div className={`flex-1 min-h-0 px-5 pb-5 ${fill ? 'flex flex-col' : ''}`}>{children}</div>
     </section>
   );
 
