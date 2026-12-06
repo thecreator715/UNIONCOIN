@@ -143,8 +143,23 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
         }
       }
       step(0, 'ok'); step(1, 'run');
-      const minOut = est.out * (1 - Number(slip) / 100);
-      const tx = { TransactionType: 'Payment', Destination: toClassic(wallet.address), Amount: asset(to, toCode, est.out * 1.02), SendMax: asset(from, fromCode, n), DeliverMin: asset(to, toCode, minOut), Flags: 0x00020000 };
+      const wireAsset = (a: Asset, code: string, v: number) => (isNative(a) ? String(Math.floor(v * 1e6)) : { currency: code, issuer: a.issuer!, value: sigFig(v) });
+      const srcCur = isNative(from) ? { currency: from.sym } : { currency: fromCode, issuer: from.issuer };
+      const needFor = async (target: number) => {
+        const r = await request('ripple_path_find', { source_account: wallet.address, destination_account: wallet.address, destination_amount: wireAsset(to, toCode, target), source_currencies: [srcCur] });
+        const alt = (r?.alternatives || [])[0];
+        if (!alt) return null;
+        const need = typeof alt.source_amount === 'string' ? Number(alt.source_amount) / 1e6 : pf(alt.source_amount?.value);
+        return need ? { need, paths: alt.paths_computed || [] } : null;
+      };
+      // Ask the node what it can really deliver for this input, instead of trusting a spot-price guess
+      let target = est.out * 0.98; let q = await needFor(target);
+      for (let i = 0; q && i < 3 && (q.need > n || q.need < n * 0.97); i++) { target = target * (n / q.need) * 0.995; q = await needFor(target); }
+      if (!q || q.need > n * (1 + Number(slip) / 100)) return fail(1, 'No live liquidity route for this amount right now, so nothing was sent and no fee was spent. Try a smaller amount or refresh.');
+      const fixPath = (paths: any[]) => paths.map((path: any[]) => path.map((st: any) => { const o: any = { ...st }; if (o.account) o.account = toClassic(o.account); if (o.issuer) o.issuer = toClassic(o.issuer); return o; }));
+      const tx: any = { TransactionType: 'Payment', Destination: toClassic(wallet.address), Amount: asset(to, toCode, target), SendMax: asset(from, fromCode, Math.min(n, q.need * (1 + Number(slip) / 100))) };
+      const pp = q.paths.length && q.paths.some((x: any[]) => x.length) ? fixPath(q.paths) : null;
+      if (pp) tx.Paths = pp;
       step(1, 'ok'); step(2, 'run');
       const r = await signAndSubmit(request, wallet.seed, wallet.address, tx, nid);
       if (!r.result || !(r.result.startsWith('tes') || r.result.startsWith('ter'))) return fail(2, `${r.result}: ${r.message || 'rejected by the node'}`);
