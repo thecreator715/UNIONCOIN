@@ -47,7 +47,7 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
   const [qi, setQi] = useState(0);
   const [flip, setFlip] = useState(false);
   const [amount, setAmount] = useState('100');
-  const [pool, setPool] = useState<{ a: number | null; b: number | null; fee: number | null; state: string }>({ a: null, b: null, fee: null, state: 'idle' });
+  const [pool, setPool] = useState<{ a: number | null; b: number | null; fee: number | null; state: string; lp?: number | null; total?: number | null }>({ a: null, b: null, fee: null, state: 'idle' });
   const [book, setBook] = useState<{ asks: any[]; bids: any[] }>({ asks: [], bids: [] });
   const [busy, setBusy] = useState(false);
   const [codes, setCodes] = useState<{ u: string; q: string } | null>(null);
@@ -72,12 +72,13 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
     for (const qc of quote.codes) {
       for (const uc of union.codes) {
         try {
-          const r = await request('amm_info', { asset: spec(union, uc), asset2: spec(quote, qc), ledger_index: 'validated' });
+          const r = await request('amm_info', { asset: spec(union, uc), asset2: spec(quote, qc), ...(wallet ? { account: wallet.address } : {}), ledger_index: 'validated' });
           const amm = r?.amm; if (!amm) continue;
           const sides = [amm.amount, amm.amount2];
           const isU = (x: any) => x && typeof x === 'object' && x.issuer === union.issuer;
           const u = sides.find(isU), o = sides.find((x) => x !== u);
-          setCodes({ u: uc, q: qc }); p = { a: amt(u), b: amt(o), fee: amm.trading_fee != null ? Number(amm.trading_fee) / 1000 : null, state: 'ok' };
+          setCodes({ u: uc, q: qc }); p = { a: amt(u), b: amt(o), fee: amm.trading_fee != null ? Number(amm.trading_fee) / 1000 : null, state: 'ok', lp: wallet ? pf(amm.lp_token?.value) : null, total: null };
+          try { const t = await request('amm_info', { amm_account: amm.account, ledger_index: 'validated' }); p.total = pf(t?.amm?.lp_token?.value); } catch { /* optional */ }
           bk = (await orderBook(uc, qc)) || bk; break;
         } catch { /* try next code pair */ }
       }
@@ -88,7 +89,7 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
     }
     setPool(p); setBook(bk); setBusy(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stats.status, request, quote, union]);
+  }, [stats.status, request, quote, union, wallet?.address]);
 
   const orderBook = async (uc: string, qc: string) => {
     try {
@@ -212,15 +213,36 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
 
       <div className="grid gap-4 lg:grid-cols-12 items-start">
         <div className="lg:col-span-3 order-2 lg:order-1">
-          <Panel title="Order book" icon={<BookOpen className="w-4 h-4 text-primary" />} meta={`${union.sym}/${quote.sym}`}>
-            <div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500 mb-1.5 flex justify-between"><span>Price ({quote.sym})</span><span>Size ({union.sym})</span></div>
-            <div className="space-y-1">
-              {[...book.asks].slice(0, 6).reverse().map((r: any, i: number) => (<div key={'a' + i} className="flex justify-between text-xs rounded-md bg-rose-500/[0.06] px-2.5 py-1" style={MONO}><span className="text-rose-400">{fmt(r.price)}</span><span className="text-zinc-300">{fmt(r.size, 0)}</span></div>))}
-              <div className="text-center text-[11px] py-1.5 font-bold text-white border-y border-white/[0.06]" style={MONO}>{price != null ? fmt(price) : '—'}</div>
-              {book.bids.slice(0, 6).map((r: any, i: number) => (<div key={'b' + i} className="flex justify-between text-xs rounded-md bg-emerald-500/[0.06] px-2.5 py-1" style={MONO}><span className="text-emerald-400">{fmt(r.price)}</span><span className="text-zinc-300">{fmt(r.size, 0)}</span></div>))}
-              {!book.asks.length && !book.bids.length && <p className="text-xs text-zinc-600 py-3 text-center">No open offers.</p>}
-            </div>
-          </Panel>
+          <div className="space-y-3">
+            {(() => {
+              const asks = book.asks.slice(0, 6), bids = book.bids.slice(0, 6);
+              const bestAsk = book.asks[0]?.price ?? null, bestBid = book.bids[0]?.price ?? null;
+              const spread = bestAsk != null && bestBid != null ? bestAsk - bestBid : null;
+              const mid = bestAsk != null && bestBid != null ? (bestAsk + bestBid) / 2 : null;
+              const rowsOf = (rows: any[], tone: 'rose' | 'emerald') => Array.from({ length: 6 }, (_, i) => rows[i]).map((r, i) => (
+                <div key={i} className={`flex justify-between text-xs rounded-md px-2.5 py-1.5 ${tone === 'rose' ? 'bg-rose-500/[0.10]' : 'bg-emerald-500/[0.10]'}`} style={MONO}>
+                  <span className={tone === 'rose' ? 'text-rose-400' : 'text-emerald-400'}>{r ? fmt(r.price) : '—'}</span><span className="text-zinc-300">{r ? fmt(r.size, 0) : '—'}</span></div>));
+              return (<>
+                <Panel title="Sells" icon={<BookOpen className="w-4 h-4 text-rose-400" />} meta={`${union.sym}/${quote.sym}`}>
+                  <div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500 mb-1.5 flex justify-between"><span>Price ({quote.sym})</span><span>Size ({union.sym})</span></div>
+                  <div className="space-y-1">{rowsOf([...Array(6 - asks.length).fill(undefined), ...[...asks].reverse()], 'rose')}</div>
+                </Panel>
+                <div className="surface hairline px-4 py-3">
+                  <div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500 mb-1.5">Spread</div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs" style={MONO}>
+                    <span className="text-zinc-500">Best sell</span><span className="text-rose-400 text-right">{bestAsk != null ? fmt(bestAsk) : '—'}</span>
+                    <span className="text-zinc-500">Best buy</span><span className="text-emerald-400 text-right">{bestBid != null ? fmt(bestBid) : '—'}</span>
+                    <span className="text-zinc-500">Spread</span><span className="text-white text-right">{spread != null ? `${fmt(spread)} (${mid ? ((spread / mid) * 100).toFixed(2) : '0'}%)` : '—'}</span>
+                    <span className="text-zinc-500">Pool / mid</span><span className="text-white text-right">{price != null ? fmt(price) : '—'}</span>
+                  </div>
+                </div>
+                <Panel title="Buys" icon={<BookOpen className="w-4 h-4 text-emerald-400" />} meta={`${union.sym}/${quote.sym}`}>
+                  <div className="space-y-1">{rowsOf(bids, 'emerald')}</div>
+                  {!bids.length && <p className="text-[11px] text-zinc-500 mt-2">No open buy offers yet. Swaps still fill from the AMM pool.</p>}
+                </Panel>
+              </>);
+            })()}
+          </div>
         </div>
 
         <div className="lg:col-span-6 order-1 lg:order-2">
@@ -270,12 +292,17 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
         <div className="lg:col-span-3 order-3">
           <Panel title="Liquidity pool" icon={<Droplets className="w-4 h-4 text-primary" />} meta={busy ? 'Loading' : pool.state === 'ok' ? 'AMM live' : pool.state === 'offline' ? 'Offline' : 'No AMM'}
             >
-            {pool.state === 'ok' ? (
-              <div className="grid grid-cols-1 gap-3">
-                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">{union.sym}</div><div className="text-xl font-extrabold text-white mt-1" style={MONO}>{fmt(pool.a, 2)}</div></div>
-                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">{quote.sym}</div><div className="text-xl font-extrabold gradient-text mt-1" style={MONO}>{fmt(pool.b, 2)}</div></div>
+            {(
+              <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5">
+                {(() => { const share: number | null = pool.lp && pool.total ? (pool.lp / pool.total) * 100 : null; const tiles: [string, string, boolean][] = [
+                  [`Pool ${union.sym}`, fmt(pool.a, 2), false], [`Pool ${quote.sym}`, fmt(pool.b, 2), true],
+                  ['Your LP tokens', wallet ? fmt(pool.lp ?? 0, 6) : 'Connect wallet', false], ['Your pool share', share != null ? `${share.toFixed(share < 0.01 ? 4 : 2)}%` : wallet ? '0%' : '—', false],
+                  ['Your position', share != null && pool.a != null && pool.b != null ? `${fmt(pool.a * share / 100, 2)} ${union.sym} + ${fmt(pool.b * share / 100, 2)} ${quote.sym}` : '—', false],
+                  ['Total LP tokens', fmt(pool.total ?? null, 2), false], ['Trading fee', pool.fee != null ? `${pool.fee}%` : '—', false]];
+                  return tiles.map(([k, v, g], i) => (<div key={k} className={`rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2.5 min-w-0 ${i === 4 ? 'col-span-2 lg:col-span-1' : ''}`}><div className="text-[10px] tracking-[0.12em] uppercase font-bold text-zinc-500 truncate">{k}</div><div className={`text-sm font-extrabold mt-0.5 break-words ${g ? 'gradient-text' : 'text-white'}`} style={MONO}>{v}</div></div>)); })()}
               </div>
-            ) : <p className="text-sm text-zinc-500 py-6 text-center">{pool.state === 'offline' ? 'The node is offline, so live pool data can’t load.' : `No ${union.sym}/${quote.sym} AMM pool found on ${cfg.short} yet.`}</p>}
+            )}
+            {pool.state !== 'ok' && <p className="text-xs text-zinc-500 mt-3 text-center">{pool.state === 'offline' ? 'The node is offline, so live pool data can’t load.' : `No ${union.sym}/${quote.sym} AMM pool found on ${cfg.short} yet.`}</p>}
             <button onClick={load} className="btn-ghost mt-4 px-4 py-2 rounded-xl text-sm font-bold inline-flex items-center gap-2"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} /> Refresh</button>
           </Panel>
         </div>
