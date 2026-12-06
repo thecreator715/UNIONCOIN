@@ -21,6 +21,8 @@ import Portfolio from './pages/Portfolio';
 import NetworkPage from './pages/NetworkPage';
 import LumaNetworkPage from './pages/LumaNetworkPage';
 import { useChain } from './chain/ChainContext';
+import { sendNative } from './services/autopay';
+import { recordDonation } from './services/donations';
 import WalletPage from './pages/WalletPage';
 import { ChainTextRewriter } from './chain/rewrite';
 import { Logo, NetworkToggle, StatusDot } from './components/ui';
@@ -116,6 +118,29 @@ const App: React.FC = () => {
   const handleAddUnprocessed = (pay: ManualPayment) => setState((p) => ({ ...p, unprocessedPayments: [pay, ...p.unprocessedPayments] }));
   const handleProcessPayment = (id: string) => setState((p) => ({ ...p, unprocessedPayments: p.unprocessedPayments.map((x) => (x.id === id ? { ...x, status: 'sent' } : x)) }));
   const handleCreateEvent = (e: CharityEvent) => setState((p) => ({ ...p, events: [e, ...p.events] }));
+
+  // Monthly auto-pay runner: sends due plans from the saved in-browser wallet while the app is open.
+  const chainCtx = useChain();
+  const running = React.useRef(false);
+  React.useEffect(() => {
+    const tick = async () => {
+      if (running.current || chainCtx.stats.status === 'offline') return;
+      const net = chainCtx.cfg.name.includes('LUMA') ? 'LUMA' : 'XRPL';
+      const due = state.recurringPlans.find((x) => x.active && x.autoPay && x.network === net && (x.nextTs ?? Infinity) <= Date.now());
+      if (!due) return;
+      running.current = true;
+      try {
+        const sent = await sendNative(chainCtx.request, net, chainCtx.cfg.donationAddress, due.amount);
+        recordDonation({ network: net, method: 'XRP', amount: due.amount, recurring: true, planId: due.id, hash: sent.hash }).catch(() => {});
+        setState((p) => ({ ...p, recurringPlans: p.recurringPlans.map((x) => x.id === due.id ? { ...x, nextTs: Date.now() + 30 * 24 * 60 * 60 * 1000, nextDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(), lastHash: sent.hash, lastError: undefined } : x) }));
+      } catch (e: any) {
+        setState((p) => ({ ...p, recurringPlans: p.recurringPlans.map((x) => x.id === due.id ? { ...x, autoPay: false, lastError: String(e.message || e) } : x) }));
+      }
+      running.current = false;
+    };
+    const t = setInterval(tick, 20000); tick();
+    return () => clearInterval(t);
+  }, [state.recurringPlans, chainCtx]);
 
   const renderPage = () => {
     switch (state.currentPage) {

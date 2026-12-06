@@ -199,9 +199,9 @@ const RecurringDonations: React.FC<Props> = ({ plans, onAddPlan }) => {
                 <div key={plan.id} className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="w-10 h-10 rounded-xl bg-primary/15 grid place-items-center text-primary shrink-0"><Infinity className="w-5 h-5" /></span>
-                    <div className="min-w-0"><p className="font-bold text-white truncate">{plan.charity}</p><p className="text-[11px] text-zinc-500">Stripe auto · started {plan.startDate}</p></div>
+                    <div className="min-w-0"><p className="font-bold text-white truncate">{plan.charity}</p><p className="text-[11px] text-zinc-500">{plan.network ? `${plan.autoPay ? 'Wallet auto-pay' : 'Auto-pay off'} · ${plan.network} · next ${plan.nextDate}` : `Stripe auto · started ${plan.startDate}`}</p>{plan.lastError && <p className="text-[11px] text-amber-400">Paused: {plan.lastError}</p>}</div>
                   </div>
-                  <div className="text-right shrink-0"><p className="text-xl font-extrabold text-white" style={MONO}>${plan.amount}</p><p className="text-[10px] text-zinc-500">/ month</p></div>
+                  <div className="text-right shrink-0"><p className="text-xl font-extrabold text-white" style={MONO}>{plan.network ? '' : '$'}{plan.amount}</p><p className="text-[10px] text-zinc-500">{plan.network ? (plan.network === 'LUMA' ? 'LUMA' : 'XRP') + ' / month' : '/ month'}</p></div>
                 </div>
               ))}
             </div>

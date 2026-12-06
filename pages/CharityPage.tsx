@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { recordDonation, fetchDonations, donorId, DonationRecord } from '../services/donations';
 import { useChain } from '../chain/ChainContext';
+import { sendNative, activeWallet } from '../services/autopay';
 import { Panel, StatusDot, CopyField } from '../components/ui';
 import { 
   Heart, 
@@ -31,7 +32,7 @@ interface Props {
 const PAYPAL_EMAIL = "divercityrecords@gmail.com";
 
 const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocessed }) => {
-  const { cfg, stats: chain } = useChain();
+  const { cfg, stats: chain, request } = useChain();
   const native = cfg.native;
   const WALLET_ADDRESS = cfg.donationAddress;
   const [selectedMethod, setSelectedMethod] = useState<'PayPal' | 'XRP'>('PayPal');
@@ -42,6 +43,7 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
   const [txHash, setTxHash] = useState('');
   const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [autoPay, setAutoPay] = useState(false);
   const [records, setRecords] = useState<DonationRecord[] | null>(null);
   const [recErr, setRecErr] = useState('');
   const net = cfg.name.includes('LUMA') ? 'LUMA' : 'XRPL';
@@ -57,6 +59,7 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
   const handleAuthorize = (e: React.FormEvent) => {
     e.preventDefault();
     
+    if (selectedMethod === 'XRP' && isRecurring && autoPay) { startAutoPay(); return; }
     if (selectedMethod === 'XRP') {
       setShowWalletPopup(true);
       return;
@@ -65,7 +68,16 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
     processDonation();
   };
 
-  const processDonation = async (hash?: string) => {
+  const startAutoPay = async () => {
+    setBusy(true); setSyncMsg(null);
+    try {
+      const sent = await sendNative(request, net, WALLET_ADDRESS, amount);
+      setBusy(false);
+      await processDonation(sent.hash, true);
+    } catch (e: any) { setBusy(false); setSyncMsg({ ok: false, text: `Auto-pay not started: ${e.message || e}` }); }
+  };
+
+  const processDonation = async (hash?: string, auto?: boolean) => {
     let logged = amount;
     setBusy(true); setSyncMsg(null);
     const planId = isRecurring ? Math.random().toString(36).substr(2, 9) : undefined;
@@ -88,7 +100,11 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
         charity: "UnionCoin Foundation",
         startDate: new Date().toLocaleDateString(),
         nextDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(),
-        active: true
+        active: true,
+        autoPay: !!auto,
+        network: net,
+        nextTs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+        lastHash: hash
       };
       onAddRecurring(plan);
     } else {
@@ -176,6 +192,12 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
               </button>
             ))}
           </div>
+          {isRecurring && selectedMethod === 'XRP' && (
+            <label className="flex items-start gap-2 text-xs text-zinc-300 rounded-xl border border-white/10 bg-white/[0.03] p-3 cursor-pointer">
+              <input type="checkbox" checked={autoPay} onChange={(e) => setAutoPay(e.target.checked)} className="mt-0.5" />
+              <span><b className="text-white">Auto-pay monthly from my connected wallet</b> — sends {amount} {native} now and every month to the foundation while this app is open. No app fee; only the ledger network fee.{!activeWallet(net) && <span className="text-amber-400"> No saved {net} wallet yet — add one on the Wallet page.</span>}</span>
+            </label>
+          )}
           <div className="grid grid-cols-4 gap-2">
             {[25, 50, 100, 250].map((v) => (
               <button key={v} type="button" onClick={() => setAmount(v)}

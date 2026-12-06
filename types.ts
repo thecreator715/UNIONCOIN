@@ -30,6 +30,11 @@ export interface RecurringDonation {
   startDate: string;
   nextDate: string;
   active: boolean;
+  autoPay?: boolean;
+  network?: 'XRPL' | 'LUMA';
+  nextTs?: number;
+  lastHash?: string;
+  lastError?: string;
 }
 
 export interface ManualPayment {
