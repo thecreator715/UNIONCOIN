@@ -2,8 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard, HandHeart, Coins, Trophy, Menu, X, Bell, RefreshCcw, CalendarDays, Heart, Info, MapPin, Edit2, Check,
   PieChart, ArrowLeftRight, Globe, Zap, ChevronsLeft, ChevronsRight, Infinity as InfinityIcon,
-  Wallet, BookOpen,
-} from 'lucide-react';
+  Wallet, BookOpen, Target } from 'lucide-react';
 import { AppState, Donation, UserStats, RecurringDonation, ManualPayment, CharityEvent } from './types';
 import UnionDocs from './pages/UnionDocs';
 import Dashboard from './pages/Dashboard';
@@ -21,6 +20,7 @@ import Portfolio from './pages/Portfolio';
 import NetworkPage from './pages/NetworkPage';
 import LumaNetworkPage from './pages/LumaNetworkPage';
 import { useChain } from './chain/ChainContext';
+import Goals from './pages/Goals';
 import AutomatedDonations from './pages/AutomatedDonations';
 import { sendNative } from './services/autopay';
 import { recordDonation } from './services/donations';
@@ -42,6 +42,7 @@ const NAV: { title: string; items: { id: PageId; label: string; icon: React.Comp
     items: [
       { id: 'charity', label: 'Charity', icon: Heart },
       { id: 'events', label: 'Deployments', icon: CalendarDays },
+      { id: 'goals', label: 'Goals', icon: Target },
       { id: 'recurring', label: 'Automated Donations', icon: RefreshCcw },
       { id: 'volunteer', label: 'Become a Hero', icon: HandHeart },
       { id: 'help-me', label: 'Help Me', icon: MapPin },
@@ -159,6 +160,7 @@ const App: React.FC = () => {
       case 'help-me': return <HelpMe />;
       case 'wallet': return <WalletPage />;
       case 'docs': return <UnionDocs />;
+      case 'goals': return <Goals />;
       case 'portfolio': return <Portfolio stats={state.stats} onNavigate={(p) => setPage(p as PageId)} />;
       case 'trade': return <Trade onNavigate={(p) => setPage(p as PageId)} />;
       case 'network': return <NetworkPage />;
