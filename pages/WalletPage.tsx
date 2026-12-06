@@ -101,8 +101,8 @@ const WalletPage: React.FC = () => {
         subtitle={`Generate a new ${cfg.name} wallet or import one from a family seed. Keys are created and stored only in this browser — nothing is sent to a server.`}
         right={<div className="text-right"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">Saved wallets</div><div className="text-4xl font-extrabold gradient-text" style={MONO}>{wallets.length}</div></div>} />
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Panel title="Add wallet" icon={<KeyRound className="w-4 h-4 text-primary" />} meta={cfg.name} className="lg:col-span-1">
+      <div className="grid gap-4 grid-cols-1">
+        <Panel title="Add wallet" icon={<KeyRound className="w-4 h-4 text-primary" />} meta={cfg.name}>
           <div className="space-y-4">
             <Seg options={[{ id: 'generate', label: 'Generate' }, { id: 'import', label: 'Import seed' }]} value={mode} onChange={(v: any) => { setMode(v); setErr(''); }} />
             {mode === 'generate' ? (
@@ -126,7 +126,7 @@ const WalletPage: React.FC = () => {
           </div>
         </Panel>
 
-        <div className="lg:col-span-2 space-y-4">
+        <div className="space-y-4">
           {!w ? (
             <Panel title="No wallet yet" icon={<Wallet className="w-4 h-4 text-primary" />}>
               <p className="text-sm text-zinc-500 text-center py-12">Generate or import a {cfg.name} wallet to see balances and addresses here.</p>
