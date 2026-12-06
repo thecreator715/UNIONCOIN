@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut, Maximize2, FileText, PanelLeft } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut, Maximize2, Minimize2, FileText, PanelLeft, MoveHorizontal } from 'lucide-react';
 import { Hero } from '../components/ui';
 import { Sheet, PW, PH } from '../docs/DocSheet';
 import { GUIDE } from '../docs/guide';
@@ -23,6 +23,7 @@ const UnionDocs: React.FC = () => {
   const [pg, setPg] = useState(0);
   const [zoom, setZoom] = useState<number | null>(null); // null = fit width
   const [side, setSide] = useState(true);
+  const [full, setFull] = useState(false);
   const [fit, setFit] = useState(0.8);
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -31,7 +32,8 @@ const UnionDocs: React.FC = () => {
   useLayoutEffect(() => {
     const f = () => { if (box.current) setFit(Math.max(0.3, Math.min(1.6, (box.current.clientWidth - 24) / PW))); };
     f(); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f);
-  }, [side]);
+  }, [side, full]);
+  useEffect(() => { if (!full) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setFull(false); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [full]);
   const scale = zoom ?? fit;
   const go = (n: number) => { const c = Math.max(0, Math.min(doc.pages.length - 1, n)); setPg(c); scroller.current?.scrollTo({ top: 0 }); };
   useEffect(() => {
@@ -42,8 +44,8 @@ const UnionDocs: React.FC = () => {
   const btn = 'h-9 min-w-9 px-2 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-zinc-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-30';
 
   return (
-    <div className="space-y-5">
-      <Hero eyebrow={<><BookOpen size={12} /> Union Docs</>} title="Read the docs"
+    <div className={full ? 'flex flex-col' : 'space-y-5'} style={full ? { height: 'calc(100vh - 8.5rem)', minHeight: 420 } : undefined}>
+      {!full && <><Hero eyebrow={<><BookOpen size={12} /> Union Docs</>} title="Read the docs"
         subtitle="The full product guide to every page of the app and the UnionCoin white paper, in a PDF-style reader."
         actions={<a href={RAW + doc.file} target="_blank" rel="noreferrer" className="btn-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold"><Download size={15} /> Download PDF</a>} />
 
@@ -54,9 +56,9 @@ const UnionDocs: React.FC = () => {
             <div className="min-w-0"><div className="font-extrabold text-white truncate">{d.title}</div><div className="text-xs text-zinc-400">{d.pages.length} pages · {d.version}</div></div>
           </button>
         ))}
-      </div>
+      </div></>}
 
-      <div className="rounded-2xl border border-white/10 bg-black/30 overflow-hidden">
+      <div className={full ? 'flex-1 min-h-0 flex flex-col rounded-2xl border border-white/10 bg-black/30 overflow-hidden' : 'rounded-2xl border border-white/10 bg-black/30 overflow-hidden'}>
         <div className="flex flex-wrap items-center gap-2 p-2.5 border-b border-white/10 bg-white/[0.03]">
           <button className={btn} onClick={() => setSide(s => !s)} title="Pages"><PanelLeft size={15} /></button>
           <button className={btn} onClick={() => go(pg - 1)} disabled={pg === 0}><ChevronLeft size={15} /></button>
@@ -65,14 +67,16 @@ const UnionDocs: React.FC = () => {
             / {doc.pages.length}
           </div>
           <button className={btn} onClick={() => go(pg + 1)} disabled={pg === doc.pages.length - 1}><ChevronRight size={15} /></button>
+          {full && DOCS.map((d, i) => <button key={d.id} onClick={() => pick(i)} className={btn + (i === di ? ' !border-primary !bg-primary/20' : '')}>{d.label}</button>)}
           <div className="ml-auto flex items-center gap-2">
             <button className={btn} onClick={() => setZoom(Math.max(0.3, scale - 0.1))}><ZoomOut size={15} /></button>
             <span className="text-xs text-zinc-300 w-10 text-center">{Math.round(scale * 100)}%</span>
             <button className={btn} onClick={() => setZoom(Math.min(2, scale + 0.1))}><ZoomIn size={15} /></button>
-            <button className={btn} onClick={() => setZoom(null)} title="Fit width"><Maximize2 size={15} /></button>
+            <button className={btn} onClick={() => setZoom(null)} title="Fit width"><MoveHorizontal size={15} /></button>
+            <button className={btn} onClick={() => { setFull(f => !f); setZoom(null); }} title={full ? 'Exit full page (Esc)' : 'Fill the page'}>{full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
           </div>
         </div>
-        <div className="flex" style={{ height: 'min(78vh, 900px)' }}>
+        <div className="flex" style={full ? { flex: 1, minHeight: 0 } : { height: 'min(78vh, 900px)' }}>
           {side && (
             <div className="hidden sm:block w-[150px] shrink-0 overflow-y-auto p-2 space-y-2 border-r border-white/10 bg-black/20">
               {doc.pages.map((_, i) => <Thumb key={doc.id + i} d={doc} i={i} on={i === pg} go={() => go(i)} />)}
@@ -89,7 +93,7 @@ const UnionDocs: React.FC = () => {
           </div>
         </div>
       </div>
-      <p className="text-[11px] text-zinc-500">Use the arrow keys to turn pages. The PDF download comes from the project repository. These documents describe the app as built and are not investment, legal or tax advice.</p>
+      {!full && <p className="text-[11px] text-zinc-500">Use the arrow keys to turn pages. The PDF download comes from the project repository. These documents describe the app as built and are not investment, legal or tax advice.</p>}
     </div>
   );
 };
