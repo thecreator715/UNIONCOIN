@@ -210,8 +210,20 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
         ))}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-5">
-        <div className="lg:col-span-2">
+      <div className="grid gap-4 lg:grid-cols-12 items-start">
+        <div className="lg:col-span-3 order-2 lg:order-1">
+          <Panel title="Order book" icon={<BookOpen className="w-4 h-4 text-primary" />} meta={`${union.sym}/${quote.sym}`}>
+            <div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500 mb-1.5 flex justify-between"><span>Price ({quote.sym})</span><span>Size ({union.sym})</span></div>
+            <div className="space-y-1">
+              {[...book.asks].slice(0, 6).reverse().map((r: any, i: number) => (<div key={'a' + i} className="flex justify-between text-xs rounded-md bg-rose-500/[0.06] px-2.5 py-1" style={MONO}><span className="text-rose-400">{fmt(r.price)}</span><span className="text-zinc-300">{fmt(r.size, 0)}</span></div>))}
+              <div className="text-center text-[11px] py-1.5 font-bold text-white border-y border-white/[0.06]" style={MONO}>{price != null ? fmt(price) : '—'}</div>
+              {book.bids.slice(0, 6).map((r: any, i: number) => (<div key={'b' + i} className="flex justify-between text-xs rounded-md bg-emerald-500/[0.06] px-2.5 py-1" style={MONO}><span className="text-emerald-400">{fmt(r.price)}</span><span className="text-zinc-300">{fmt(r.size, 0)}</span></div>))}
+              {!book.asks.length && !book.bids.length && <p className="text-xs text-zinc-600 py-3 text-center">No open offers.</p>}
+            </div>
+          </Panel>
+        </div>
+
+        <div className="lg:col-span-6 order-1 lg:order-2">
           <Panel title="Swap" icon={<ArrowDownUp className="w-4 h-4 text-primary" />} meta={cfg.short}>
             <div className="space-y-3">
               <div className="flex gap-2 flex-wrap">{quotes.map((q, i) => (
@@ -255,35 +267,31 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
           </Panel>
         </div>
 
-        <div className="lg:col-span-3 space-y-4">
+        <div className="lg:col-span-3 order-3">
           <Panel title="Liquidity pool" icon={<Droplets className="w-4 h-4 text-primary" />} meta={busy ? 'Loading' : pool.state === 'ok' ? 'AMM live' : pool.state === 'offline' ? 'Offline' : 'No AMM'}
             >
             {pool.state === 'ok' ? (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">{union.sym}</div><div className="text-xl font-extrabold text-white mt-1" style={MONO}>{fmt(pool.a, 2)}</div></div>
                 <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">{quote.sym}</div><div className="text-xl font-extrabold gradient-text mt-1" style={MONO}>{fmt(pool.b, 2)}</div></div>
               </div>
             ) : <p className="text-sm text-zinc-500 py-6 text-center">{pool.state === 'offline' ? 'The node is offline, so live pool data can’t load.' : `No ${union.sym}/${quote.sym} AMM pool found on ${cfg.short} yet.`}</p>}
             <button onClick={load} className="btn-ghost mt-4 px-4 py-2 rounded-xl text-sm font-bold inline-flex items-center gap-2"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} /> Refresh</button>
           </Panel>
-
-          <PoolManager wallet={wallet} onlyUnion />
-
-          <Panel title="Order book" icon={<BookOpen className="w-4 h-4 text-primary" />} meta={`${union.sym}/${quote.sym}`}>
-            <div className="grid gap-4 md:grid-cols-2">
-              {([['Asks · selling ' + union.sym, book.asks, 'text-rose-400'], ['Bids · buying ' + union.sym, book.bids, 'text-emerald-400']] as const).map(([t, rows, c]) => (
-                <div key={t}>
-                  <div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500 mb-2">{t}</div>
-                  {rows.length === 0 ? <p className="text-xs text-zinc-600 py-4">No open offers.</p> : (
-                    <div className="space-y-1">{rows.map((r: any, i: number) => (
-                      <div key={i} className="flex justify-between text-xs rounded-lg bg-white/[0.03] px-3 py-1.5" style={MONO}><span className={c}>{fmt(r.price)}</span><span className="text-zinc-300">{fmt(r.size, 2)}</span></div>))}</div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </Panel>
         </div>
       </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        {([['Sells · asks selling ' + union.sym, book.asks, 'text-rose-400'], ['Buys · bids buying ' + union.sym, book.bids, 'text-emerald-400']] as const).map(([t, rows, c]) => (
+          <Panel key={t} title={t} icon={<BookOpen className="w-4 h-4 text-primary" />} meta={`${union.sym}/${quote.sym}`}>
+            {rows.length === 0 ? <p className="text-xs text-zinc-600 py-4">No open offers.</p> : (
+              <div className="space-y-1">{rows.map((r: any, i: number) => (
+                <div key={i} className="flex justify-between text-xs rounded-lg bg-white/[0.03] px-3 py-1.5" style={MONO}><span className={c}>{fmt(r.price)}</span><span className="text-zinc-300">{fmt(r.size, 2)}</span></div>))}</div>
+            )}
+          </Panel>))}
+      </div>
+
+      <PoolManager wallet={wallet} onlyUnion />
       {proc && (
         <Modal title={proc.done ? (proc.ok ? 'Swap complete' : 'Swap failed') : 'Processing swap'} sub={summary} onClose={() => proc.done && setProc(null)}>
           <div className="space-y-2 mt-2">
