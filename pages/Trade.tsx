@@ -16,6 +16,7 @@ const pf = (v: unknown) => { const n = typeof v === 'string' ? parseFloat(v) : t
 const amt = (x: any): number | null => (typeof x === 'string' ? Number(x) / 1e6 : x && typeof x === 'object' ? pf(x.value) : null);
 const fmt = (n: number | null, d = 6) => (n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: d }));
 
+const REWARD_API = 'https://union-rewards.aixalpha.workers.dev';
 const REWARD_WALLET = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
 const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) => {
   const { network, cfg, isLuma, stats, request } = useChain();
@@ -175,7 +176,19 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
       step(2, 'ok'); step(3, 'run');
       const fin = await waitValidated(request, r.hash);
       if (fin === 'tecKILLED') fail(3, 'Nothing could be filled at your price limit (the pool price moved or liquidity is thin). Nothing was swapped; raise slippage or try a smaller amount.');
-      else if (fin === 'tesSUCCESS') { setProc((p) => p && { ...p, steps: p.steps.map((x) => ({ ...x, s: 'ok' as const })), done: true, ok: true, msg: `Swapped ${fmt(n, 4)} ${from.sym} for ${to.sym}. ${isRewardWallet ? 'No reward: this is the reward wallet.' : `Your 1% reward on this swap is ${fmt(est.reward, 4)} ${union.sym} (shown as an estimate; automatic payout is not switched on yet).`}`, hash: r.hash }); loadBals(); load(); }
+      else if (fin === 'tesSUCCESS') {
+        const base = `Swapped ${fmt(n, 4)} ${from.sym} for ${to.sym}.`;
+        setProc((p) => p && { ...p, steps: p.steps.map((x) => ({ ...x, s: 'ok' as const })), done: true, ok: true, msg: isRewardWallet ? base + ' No reward: this is the reward wallet.' : base + ' Sending your 1% UNION reward…', hash: r.hash });
+        loadBals(); load();
+        if (!isRewardWallet) {
+          try {
+            const rr = await fetch(REWARD_API + '/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ network, hash: r.hash, account: wallet.address }) });
+            const j = await rr.json();
+            const m = j.ok ? (j.reward ? `${base} 1% reward of ${fmt(j.reward, 6)} ${union.sym} sent to your wallet.` : `${base} ${j.skipped || 'No reward due.'}`) : `${base} Reward not sent: ${j.error || 'try again shortly'}.`;
+            setProc((p) => p && { ...p, msg: m }); loadBals();
+          } catch { setProc((p) => p && { ...p, msg: `${base} Reward service unreachable; your swap itself completed.` }); }
+        }
+      }
       else if (fin) fail(3, `Ledger result: ${fin}. No funds were swapped.`);
       else fail(3, 'Not confirmed yet. Check your balance in a moment.');
     } catch (e: any) { fail(1, e?.message || 'Swap failed'); }
