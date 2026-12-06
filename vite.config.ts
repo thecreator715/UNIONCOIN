@@ -9,5 +9,5 @@ export default defineConfig({
   server: { port: 3000, host: '0.0.0.0' },
   plugins: [react(), viteSingleFile()],
   resolve: { alias: { '@': path.resolve(__dirname, '.') } },
-  build: { chunkSizeWarningLimit: 4000 },
+  build: { chunkSizeWarningLimit: 4000, rollupOptions: { input: path.resolve(__dirname, 'app.html') } },
 });

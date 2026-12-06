@@ -4,8 +4,8 @@
   "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "vite --open /app.html",
+    "build": "vite build && cp dist/app.html dist/index.html && cp dist/app.html index.html",
     "preview": "vite preview"
   },
   "dependencies": {
