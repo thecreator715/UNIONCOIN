@@ -32,7 +32,7 @@ export async function signAndSubmit(request: Req, seed: string, address: string,
     ...tx,
     Account: toClassic(address),
     Sequence: info.account_data.Sequence,
-    Fee: String(Math.max(12, Math.ceil(baseFee * 1.3))),
+    Fee: tx.Fee ?? String(Math.max(12, Math.ceil(baseFee * 1.3))),
     SigningPubKey: kp.publicKey,
   };
   if (led?.ledger_current_index) full.LastLedgerSequence = led.ledger_current_index + 20;

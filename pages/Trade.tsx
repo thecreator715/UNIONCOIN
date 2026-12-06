@@ -160,31 +160,17 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
         }
       }
       step(0, 'ok'); step(1, 'run');
-      const wireAsset = (a: Asset, code: string, v: number) => (isNative(a) ? String(Math.floor(v * 1e6)) : { currency: code, issuer: a.issuer!, value: sigFig(v) });
-      const srcCur = isNative(from) ? { currency: from.sym } : { currency: fromCode, issuer: from.issuer };
-      const needFor = async (target: number) => {
-        const r = await request('ripple_path_find', { source_account: wallet.address, destination_account: wallet.address, destination_amount: wireAsset(to, toCode, target), source_currencies: [srcCur] });
-        const alt = (r?.alternatives || [])[0];
-        if (!alt) return null;
-        const need = typeof alt.source_amount === 'string' ? Number(alt.source_amount) / 1e6 : pf(alt.source_amount?.value);
-        return need ? { need, paths: alt.paths_computed || [] } : null;
-      };
-      // Ask the node what it can really deliver for this input, instead of trusting a spot-price guess
-      let target = est.out * 0.98; let q = await needFor(target).catch(() => null);
-      for (let i = 0; q && i < 3 && (q.need > n || q.need < n * 0.97); i++) { target = target * (n / q.need) * 0.995; q = await needFor(target).catch(() => null); }
-      const direct = !q && pool.state === 'ok';
-      if (direct) { target = est.out * (1 - Number(slip) / 100 - 0.01); q = { need: n, paths: [] }; }
-      if (!q || q.need > n * (1 + Number(slip) / 100)) return fail(1, 'No live liquidity route for this amount right now, so nothing was sent and no fee was spent. Try a smaller amount or refresh.');
-      const fixPath = (paths: any[]) => paths.map((path: any[]) => path.map((st: any) => { const o: any = { ...st }; if (o.account) o.account = toClassic(o.account); if (o.issuer) o.issuer = toClassic(o.issuer); return o; }));
-      const tx: any = { TransactionType: 'Payment', Destination: toClassic(wallet.address), Amount: asset(to, toCode, target), SendMax: asset(from, fromCode, Math.min(n, q.need * (1 + Number(slip) / 100))) };
-      const pp = q.paths.length && q.paths.some((x: any[]) => x.length) ? fixPath(q.paths) : null;
-      if (pp) tx.Paths = pp;
+      // Same method as LOVE's swap: an OfferCreate that crosses the AMM pool and the order book, immediate-or-cancel
+      if (!(est.out > 0)) return fail(1, 'No live price for this pair right now, so nothing was sent.');
+      const minOut = est.out * (1 - Number(slip) / 100);
+      const tx: any = { TransactionType: 'OfferCreate', Flags: 0x00020000 | 0x00080000, TakerGets: asset(from, fromCode, n), TakerPays: asset(to, toCode, minOut) };
       step(1, 'ok'); step(2, 'run');
       const r = await signAndSubmit(request, wallet.seed, wallet.address, tx, nid);
       if (!r.result || !(r.result.startsWith('tes') || r.result.startsWith('ter'))) return fail(2, `${r.result}: ${r.message || 'rejected by the node'}`);
       step(2, 'ok'); step(3, 'run');
       const fin = await waitValidated(request, r.hash);
-      if (fin === 'tesSUCCESS') { setProc((p) => p && { ...p, steps: p.steps.map((x) => ({ ...x, s: 'ok' as const })), done: true, ok: true, msg: `Swapped ${fmt(n, 4)} ${from.sym} for ${to.sym}.`, hash: r.hash }); loadBals(); load(); }
+      if (fin === 'tecKILLED') fail(3, 'Nothing could be filled at your price limit (the pool price moved or liquidity is thin). Nothing was swapped; raise slippage or try a smaller amount.');
+      else if (fin === 'tesSUCCESS') { setProc((p) => p && { ...p, steps: p.steps.map((x) => ({ ...x, s: 'ok' as const })), done: true, ok: true, msg: `Swapped ${fmt(n, 4)} ${from.sym} for ${to.sym}.`, hash: r.hash }); loadBals(); load(); }
       else if (fin) fail(3, `Ledger result: ${fin}. No funds were swapped.`);
       else fail(3, 'Not confirmed yet. Check your balance in a moment.');
     } catch (e: any) { fail(1, e?.message || 'Swap failed'); }

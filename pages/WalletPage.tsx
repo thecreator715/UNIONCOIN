@@ -4,6 +4,7 @@ import * as keypairs from 'ripple-keypairs';
 import { codec, decodeAccountID } from 'ripple-address-codec';
 import { useChain } from '../chain/ChainContext';
 import { Hero, Panel, Seg, CopyField, MONO, inputCls, labelCls } from '../components/ui';
+import PoolManager from '../components/PoolManager';
 
 type Algo = 'secp256k1' | 'ed25519';
 interface Saved { seed: string; address: string; algo: Algo; label: string }
@@ -162,6 +163,7 @@ const WalletPage: React.FC = () => {
                 <p className="text-sm text-zinc-400 leading-relaxed">To hold {isLuma ? 'UNION' : 'UnionCoin'}, add a trustline to the issuer below from your wallet app, then fund the account.</p>
                 <div className="mt-3"><CopyField value={cfg.unionIssuer} /></div>
               </Panel>
+              <PoolManager wallet={w} />
             </>
           )}
         </div>

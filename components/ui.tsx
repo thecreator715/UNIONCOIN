@@ -156,7 +156,7 @@ export const Seg: React.FC<{ options: { id: string; label: React.ReactNode }[]; 
 );
 
 export const Modal: React.FC<{ title: string; sub?: string; onClose: () => void; children: React.ReactNode; wide?: boolean }> = ({ title, sub, onClose, children, wide }) => (
-  <div className="fixed inset-0 z-[100] flex items-start sm:items-center justify-center p-4 bg-black/85 backdrop-blur-xl overflow-y-auto">
+  <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl overflow-y-auto">
     <div className={`surface hairline relative w-full ${wide ? 'max-w-3xl' : 'max-w-md'} p-6 bg-[#07080f] my-auto`}>
       <button onClick={onClose} className="absolute top-3 right-3 p-2 rounded-lg text-zinc-400 hover:text-white" aria-label="Close"><X size={18} /></button>
       <h3 className="text-2xl font-extrabold text-white tracking-tight">{title}</h3>

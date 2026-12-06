@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard, HandHeart, Coins, Trophy, Menu, X, Bell, RefreshCcw, CalendarDays, Heart, Info, MapPin, Edit2, Check,
-  ArrowLeftRight, Globe, Zap, ChevronsLeft, ChevronsRight, Infinity as InfinityIcon,
+  PieChart, ArrowLeftRight, Globe, Zap, ChevronsLeft, ChevronsRight, Infinity as InfinityIcon,
   Wallet,
 } from 'lucide-react';
 import { AppState, Donation, UserStats, RecurringDonation, ManualPayment, CharityEvent } from './types';
@@ -16,6 +16,7 @@ import EventProfile from './pages/EventProfile';
 import About from './pages/About';
 import HelpMe from './pages/HelpMe';
 import Trade from './pages/Trade';
+import Portfolio from './pages/Portfolio';
 import NetworkPage from './pages/NetworkPage';
 import LumaNetworkPage from './pages/LumaNetworkPage';
 import { useChain } from './chain/ChainContext';
@@ -46,6 +47,7 @@ const NAV: { title: string; items: { id: PageId; label: string; icon: React.Comp
     title: 'Markets',
     items: [
       { id: 'wallet', label: 'Wallet', icon: Wallet },
+      { id: 'portfolio', label: 'Portfolio', icon: PieChart },
       { id: 'trade', label: 'Trade & Swap', icon: ArrowLeftRight },
       { id: 'tokens', label: 'Market', icon: Coins },
     ],
@@ -125,6 +127,7 @@ const App: React.FC = () => {
       case 'about': return <About onNavigate={(p) => setPage(p as PageId)} />;
       case 'help-me': return <HelpMe />;
       case 'wallet': return <WalletPage />;
+      case 'portfolio': return <Portfolio stats={state.stats} onNavigate={(p) => setPage(p as PageId)} />;
       case 'trade': return <Trade onNavigate={(p) => setPage(p as PageId)} />;
       case 'network': return <NetworkPage />;
       case 'luma-network': return <LumaNetworkPage />;
