@@ -17,12 +17,29 @@ const fmt = (n: number | null, d = 6) => (n == null ? '—' : n.toLocaleString(u
 
 const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) => {
   const { network, cfg, isLuma, stats, request } = useChain();
-  const union: Asset = useMemo(() => ({ sym: isLuma ? 'UNION' : 'UnionCoin', issuer: cfg.unionIssuer, codes: isLuma ? [UNION_HEX, 'UNION'] : [UNIONCOIN_HEX, 'UnionCoin'] }), [isLuma, cfg]);
+  const [disc, setDisc] = useState<Record<string, string[]>>({});
+  const dedupe = (a: string[]) => Array.from(new Set(a));
+  const union: Asset = useMemo(() => ({ sym: isLuma ? 'UNION' : 'UnionCoin', issuer: cfg.unionIssuer, codes: dedupe([...(disc[cfg.unionIssuer] || []), ...(isLuma ? [UNION_HEX, 'UNION'] : [UNIONCOIN_HEX, 'UnionCoin'])]) }), [isLuma, cfg, disc]);
   const native: Asset = useMemo(() => ({ sym: cfg.native, codes: [cfg.native] }), [cfg]);
   const others: Asset[] = useMemo(() => (isLuma
-    ? LUMA_TOKENS.filter((t) => t.symbol !== 'UNION').map((t) => ({ sym: t.symbol, issuer: t.issuer, codes: codesFor(t.symbol) }))
-    : []), [isLuma]);
+    ? LUMA_TOKENS.filter((t) => t.symbol !== 'UNION').map((t) => ({ sym: t.symbol, issuer: t.issuer, codes: dedupe([...(disc[t.issuer] || []), ...codesFor(t.symbol)]) }))
+    : []), [isLuma, disc]);
   const quotes = useMemo(() => [native, ...others], [native, others]);
+
+  // Read the real on-chain currency codes straight from each issuer, instead of guessing
+  useEffect(() => {
+    if (stats.status !== 'online') return;
+    let alive = true;
+    (async () => {
+      const out: Record<string, string[]> = {};
+      for (const a of [union, ...others]) {
+        try { const r = await request('gateway_balances', { account: a.issuer, ledger_index: 'validated' }); out[a.issuer!] = Object.keys(r?.obligations || {}); } catch { /* keep defaults */ }
+      }
+      if (alive) setDisc((d) => ({ ...d, ...out }));
+    })();
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [network, stats.status, request]);
 
   const [qi, setQi] = useState(0);
   const [flip, setFlip] = useState(false);
@@ -153,8 +170,10 @@ const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) =
         return need ? { need, paths: alt.paths_computed || [] } : null;
       };
       // Ask the node what it can really deliver for this input, instead of trusting a spot-price guess
-      let target = est.out * 0.98; let q = await needFor(target);
-      for (let i = 0; q && i < 3 && (q.need > n || q.need < n * 0.97); i++) { target = target * (n / q.need) * 0.995; q = await needFor(target); }
+      let target = est.out * 0.98; let q = await needFor(target).catch(() => null);
+      for (let i = 0; q && i < 3 && (q.need > n || q.need < n * 0.97); i++) { target = target * (n / q.need) * 0.995; q = await needFor(target).catch(() => null); }
+      const direct = !q && pool.state === 'ok';
+      if (direct) { target = est.out * (1 - Number(slip) / 100 - 0.01); q = { need: n, paths: [] }; }
       if (!q || q.need > n * (1 + Number(slip) / 100)) return fail(1, 'No live liquidity route for this amount right now, so nothing was sent and no fee was spent. Try a smaller amount or refresh.');
       const fixPath = (paths: any[]) => paths.map((path: any[]) => path.map((st: any) => { const o: any = { ...st }; if (o.account) o.account = toClassic(o.account); if (o.issuer) o.issuer = toClassic(o.issuer); return o; }));
       const tx: any = { TransactionType: 'Payment', Destination: toClassic(wallet.address), Amount: asset(to, toCode, target), SendMax: asset(from, fromCode, Math.min(n, q.need * (1 + Number(slip) / 100))) };
