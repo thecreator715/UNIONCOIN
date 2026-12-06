@@ -57,6 +57,8 @@ const WalletPage: React.FC = () => {
     persist(next, 0);
   };
 
+  useEffect(() => { if (w) { try { localStorage.setItem(`union_wallet_active_${network}`, w.address); } catch {} } }, [w, network]);
+
   const refresh = useCallback(async () => {
     if (!w) return;
     if (stats.status !== 'online') { setBal({ native: null, union: null, state: 'offline' }); return; }

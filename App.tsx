@@ -125,7 +125,7 @@ const App: React.FC = () => {
       case 'about': return <About onNavigate={(p) => setPage(p as PageId)} />;
       case 'help-me': return <HelpMe />;
       case 'wallet': return <WalletPage />;
-      case 'trade': return <Trade />;
+      case 'trade': return <Trade onNavigate={(p) => setPage(p as PageId)} />;
       case 'network': return <NetworkPage />;
       case 'luma-network': return <LumaNetworkPage />;
       default:

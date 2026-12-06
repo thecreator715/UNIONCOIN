@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, ArrowDownUp, ExternalLink, RefreshCw, Droplets, BookOpen, Wallet, Copy, Check } from 'lucide-react';
 import { useChain } from '../chain/ChainContext';
 import { LUMA_TOKENS, UNIONCOIN_HEX, UNION_HEX } from '../chain/config';
-import { Hero, Panel, MONO, inputCls, labelCls } from '../components/ui';
+import { Hero, Panel, Seg, Modal, MONO, inputCls, labelCls } from '../components/ui';
+import { LUMA_NETWORK_IDS } from '../chain/config';
+import { loadWallets, activeAddress, signAndSubmit, waitValidated, toClassic, sigFig, SavedWallet } from '../chain/tx';
+import { Loader2, CheckCircle2, XCircle, Circle } from 'lucide-react';
 
 interface Asset { sym: string; issuer?: string; codes: string[] }
 
@@ -12,7 +15,7 @@ const pf = (v: unknown) => { const n = typeof v === 'string' ? parseFloat(v) : t
 const amt = (x: any): number | null => (typeof x === 'string' ? Number(x) / 1e6 : x && typeof x === 'object' ? pf(x.value) : null);
 const fmt = (n: number | null, d = 6) => (n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: d }));
 
-const Trade: React.FC = () => {
+const Trade: React.FC<{ onNavigate?: (p: string) => void }> = ({ onNavigate }) => {
   const { network, cfg, isLuma, stats, request } = useChain();
   const union: Asset = useMemo(() => ({ sym: isLuma ? 'UNION' : 'UnionCoin', issuer: cfg.unionIssuer, codes: isLuma ? [UNION_HEX, 'UNION'] : [UNIONCOIN_HEX, 'UnionCoin'] }), [isLuma, cfg]);
   const native: Asset = useMemo(() => ({ sym: cfg.native, codes: [cfg.native] }), [cfg]);
@@ -27,9 +30,15 @@ const Trade: React.FC = () => {
   const [pool, setPool] = useState<{ a: number | null; b: number | null; fee: number | null; state: string }>({ a: null, b: null, fee: null, state: 'idle' });
   const [book, setBook] = useState<{ asks: any[]; bids: any[] }>({ asks: [], bids: [] });
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [codes, setCodes] = useState<{ u: string; q: string } | null>(null);
+  const [wallets, setWallets] = useState<SavedWallet[]>([]);
+  const [wAddr, setWAddr] = useState<string | null>(null);
+  const [bals, setBals] = useState<Record<string, number | null>>({});
+  const [slip, setSlip] = useState('1');
+  const [proc, setProc] = useState<null | { steps: { t: string; s: 'wait' | 'run' | 'ok' | 'err' }[]; done: boolean; ok: boolean; msg: string; hash?: string }>(null);
 
-  useEffect(() => { setQi(0); setFlip(false); }, [network]);
+  useEffect(() => { setQi(0); setFlip(false); const ws = loadWallets(network); setWallets(ws); const a = activeAddress(network); setWAddr(ws.find((x) => x.address === a)?.address ?? ws[0]?.address ?? null); }, [network]);
+  const wallet = wallets.find((x) => x.address === wAddr) || null;
   const quote = quotes[Math.min(qi, quotes.length - 1)];
   const from = flip ? quote : union, to = flip ? union : quote;
 
@@ -37,6 +46,7 @@ const Trade: React.FC = () => {
   const load = useCallback(async () => {
     if (stats.status !== 'online') { setPool({ a: null, b: null, fee: null, state: 'offline' }); setBook({ asks: [], bids: [] }); return; }
     setBusy(true);
+    setCodes(null);
     let p: any = { a: null, b: null, fee: null, state: 'none' }; let bk = { asks: [] as any[], bids: [] as any[] };
     for (const qc of quote.codes) {
       for (const uc of union.codes) {
@@ -46,14 +56,14 @@ const Trade: React.FC = () => {
           const sides = [amm.amount, amm.amount2];
           const isU = (x: any) => x && typeof x === 'object' && x.issuer === union.issuer;
           const u = sides.find(isU), o = sides.find((x) => x !== u);
-          p = { a: amt(u), b: amt(o), fee: amm.trading_fee != null ? Number(amm.trading_fee) / 1000 : null, state: 'ok' };
+          setCodes({ u: uc, q: qc }); p = { a: amt(u), b: amt(o), fee: amm.trading_fee != null ? Number(amm.trading_fee) / 1000 : null, state: 'ok' };
           bk = (await orderBook(uc, qc)) || bk; break;
         } catch { /* try next code pair */ }
       }
       if (p.state === 'ok') break;
     }
     if (p.state !== 'ok') {
-      for (const qc of quote.codes) for (const uc of union.codes) { const b = await orderBook(uc, qc); if (b && (b.asks.length || b.bids.length)) { bk = b; p.state = 'book'; break; } if (p.state === 'book') break; }
+      for (const qc of quote.codes) for (const uc of union.codes) { const b = await orderBook(uc, qc); if (b && (b.asks.length || b.bids.length)) { bk = b; p.state = 'book'; setCodes({ u: uc, q: qc }); break; } if (p.state === 'book') break; }
     }
     setPool(p); setBook(bk); setBusy(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,15 +98,72 @@ const Trade: React.FC = () => {
     return null;
   }, [n, pool, flip, price]);
 
+
+  const loadBals = useCallback(async () => {
+    if (!wallet || stats.status !== 'online') { setBals({}); return; }
+    const out: Record<string, number | null> = {};
+    try { const i = await request('account_info', { account: wallet.address, ledger_index: 'validated' }); out[native.sym] = Number(i.account_data.Balance) / 1e6; } catch { out[native.sym] = null; }
+    for (const a of [union, ...others]) {
+      try {
+        const r = await request('account_lines', { account: wallet.address, peer: a.issuer });
+        const l = (r?.lines || []).find((x: any) => a.codes.includes(x.currency));
+        out[a.sym] = l ? Number(l.balance) : 0;
+      } catch { out[a.sym] = null; }
+    }
+    setBals(out);
+  }, [wallet, stats.status, request, union, others, native]);
+  useEffect(() => { loadBals(); }, [loadBals]);
+
+  const fromBal = bals[from.sym] ?? null, toBal = bals[to.sym] ?? null;
+  const isNative = (a: Asset) => !a.issuer;
+  const reserveKeep = (stats.reserveBase ?? 1) + 0.5;
+  const maxIn = () => { if (fromBal == null) return; const v = isNative(from) ? Math.max(0, fromBal - reserveKeep) : fromBal; setAmount(sigFig(v, 10)); };
+  const overBal = fromBal != null && n > fromBal;
+  const canSwap = !!wallet && !!codes && n > 0 && !!est && !overBal && stats.status === 'online';
+
+  const asset = (a: Asset, code: string, v: number) => (isNative(a) ? String(Math.floor(v * 1e6)) : { currency: code, issuer: toClassic(a.issuer!), value: sigFig(v) });
+
+  const doSwap = async () => {
+    if (!wallet || !codes || !est) return;
+    const step = (i: number, s: 'run' | 'ok' | 'err', msg?: string) => setProc((p) => p && { ...p, steps: p.steps.map((x, j) => (j === i ? { ...x, s } : x)), msg: msg ?? p.msg });
+    const fail = (i: number, msg: string) => setProc((p) => p && { ...p, steps: p.steps.map((x, j) => (j === i ? { ...x, s: 'err' } : x)), done: true, ok: false, msg });
+    setProc({ steps: [{ t: 'Check balances & trustline', s: 'run' }, { t: 'Sign with your wallet', s: 'wait' }, { t: `Submit to ${cfg.short}`, s: 'wait' }, { t: 'Confirm on the ledger', s: 'wait' }], done: false, ok: false, msg: '' });
+    const nid = isLuma ? LUMA_NETWORK_IDS.mainnet : null;
+    try {
+      const fromCode = flip ? codes.q : codes.u, toCode = flip ? codes.u : codes.q;
+      // 1. trustline for the asset we receive
+      if (!isNative(to)) {
+        const lines = await request('account_lines', { account: wallet.address, peer: to.issuer });
+        const has = (lines?.lines || []).some((l: any) => l.currency === toCode);
+        if (!has) {
+          step(0, 'run', 'Adding a trustline for ' + to.sym);
+          const t = await signAndSubmit(request, wallet.seed, wallet.address, { TransactionType: 'TrustSet', LimitAmount: { currency: toCode, issuer: toClassic(to.issuer!), value: '1000000000000' }, Flags: 0x00020000 }, nid);
+          if (!t.result?.startsWith('tes') && t.result !== 'tecDUPLICATE') return fail(0, `Trustline failed: ${t.result} ${t.message || ''}`);
+          await waitValidated(request, t.hash);
+        }
+      }
+      step(0, 'ok'); step(1, 'run');
+      const minOut = est.out * (1 - Number(slip) / 100);
+      const tx = { TransactionType: 'Payment', Destination: toClassic(wallet.address), Amount: asset(to, toCode, est.out * 1.02), SendMax: asset(from, fromCode, n), DeliverMin: asset(to, toCode, minOut), Flags: 0x00020000 };
+      step(1, 'ok'); step(2, 'run');
+      const r = await signAndSubmit(request, wallet.seed, wallet.address, tx, nid);
+      if (!r.result || !(r.result.startsWith('tes') || r.result.startsWith('ter'))) return fail(2, `${r.result}: ${r.message || 'rejected by the node'}`);
+      step(2, 'ok'); step(3, 'run');
+      const fin = await waitValidated(request, r.hash);
+      if (fin === 'tesSUCCESS') { setProc((p) => p && { ...p, steps: p.steps.map((x) => ({ ...x, s: 'ok' as const })), done: true, ok: true, msg: `Swapped ${fmt(n, 4)} ${from.sym} for ${to.sym}.`, hash: r.hash }); loadBals(); load(); }
+      else if (fin) fail(3, `Ledger result: ${fin}. No funds were swapped.`);
+      else fail(3, 'Not confirmed yet. Check your balance in a moment.');
+    } catch (e: any) { fail(1, e?.message || 'Swap failed'); }
+  };
+
   const summary = `Swap ${fmt(n, 4)} ${from.sym} → ${to.sym} on ${cfg.name}`;
-  const copy = () => { navigator.clipboard?.writeText(`${summary}\nUNION issuer: ${cfg.unionIssuer}`); setCopied(true); setTimeout(() => setCopied(false), 1500); };
 
   return (
     <div className="space-y-4 pb-10">
       <Hero eyebrow={<><ArrowLeftRight className="w-3 h-3" /> {cfg.name} DEX</>}
         title={<>Trade &amp; <span className="gradient-text">Swap</span></>}
-        subtitle={`Swap ${union.sym} against ${quotes.map((q) => q.sym).join(', ')} using live ${cfg.short} pool and order-book data. Swaps are signed in ${cfg.walletLabel}.`}
-        actions={<a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-primary px-5 py-2.5 rounded-xl font-extrabold text-sm inline-flex items-center gap-2"><Wallet className="w-4 h-4" /> Open {cfg.walletLabel}</a>}
+        subtitle={`Swap ${union.sym} against ${quotes.map((q) => q.sym).join(', ')} using live ${cfg.short} pool and order-book data. Swaps are signed with the wallet you connected on the Wallet page.`}
+        actions={<button onClick={() => onNavigate && onNavigate('wallet')} className="btn-primary px-5 py-2.5 rounded-xl font-extrabold text-sm inline-flex items-center gap-2"><Wallet className="w-4 h-4" /> {wallet ? 'Manage wallet' : 'Connect wallet'}</button>}
         right={<div className="w-20 h-20 rounded-3xl bg-brand grid place-items-center text-white"><ArrowLeftRight className="w-9 h-9" /></div>} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -111,22 +178,29 @@ const Trade: React.FC = () => {
             <div className="space-y-3">
               <div className="flex gap-2 flex-wrap">{quotes.map((q, i) => (
                 <button key={q.sym} onClick={() => setQi(i)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${i === qi ? 'text-white border-primary bg-primary/15' : 'text-zinc-400 border-white/10'}`}>{union.sym}/{q.sym}</button>))}</div>
-              <div>
-                <label className={labelCls}>You pay · {from.sym}</label>
-                <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className={inputCls} style={MONO} />
+              <div className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-3 flex items-center justify-between gap-2 text-xs">
+                {wallet ? (<><div className="min-w-0"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">Connected wallet</div><div className="text-white truncate" style={MONO}>{wallet.address.slice(0, 7)}…{wallet.address.slice(-5)}</div></div>
+                  {wallets.length > 1 && <select value={wAddr || ''} onChange={(e) => setWAddr(e.target.value)} className="bg-transparent text-zinc-300 text-xs border border-white/10 rounded-lg px-2 py-1">{wallets.map((w2) => <option key={w2.address} value={w2.address} className="bg-black">{w2.address.slice(0, 6)}…{w2.address.slice(-4)}</option>)}</select>}</>)
+                  : (<><span className="text-zinc-400">No wallet connected</span><button onClick={() => onNavigate && onNavigate('wallet')} className="btn-primary px-3 py-1.5 rounded-lg font-bold">Open Wallet</button></>)}
               </div>
-              <div className="flex justify-center"><button onClick={() => setFlip(!flip)} className="btn-ghost w-10 h-10 rounded-xl grid place-items-center text-white" title="Flip"><ArrowDownUp className="w-4 h-4 text-white" /></button></div>
               <div>
-                <label className={labelCls}>You receive (est.) · {to.sym}</label>
+                <label className={`${labelCls} flex justify-between`}><span>You pay · {from.sym}</span><span className="normal-case tracking-normal">Balance: <button onClick={maxIn} className="text-primary font-bold" style={MONO}>{fmt(fromBal, 4)}</button></span></label>
+                <div className="relative"><input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className={`${inputCls} pr-16`} style={MONO} /><button onClick={maxIn} className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-extrabold tracking-widest text-primary px-2 py-1 rounded-md border border-primary/30">MAX</button></div>
+                {overBal && <p className="text-[11px] text-rose-400 mt-1">Amount is above your balance.</p>}
+              </div>
+              <div className="flex justify-center"><button onClick={() => setFlip(!flip)} className="w-10 h-10 rounded-xl grid place-items-center border border-white/20 bg-white/10 hover:bg-white/15" title="Flip"><ArrowDownUp size={16} color="#ffffff" /></button></div>
+              <div>
+                <label className={`${labelCls} flex justify-between`}><span>You receive (est.) · {to.sym}</span><span className="normal-case tracking-normal" style={MONO}>Balance: {fmt(toBal, 4)}</span></label>
                 <div className={`${inputCls} font-semibold`} style={MONO}>{est ? fmt(est.out) : '—'}</div>
               </div>
               <div className="text-xs text-zinc-500 space-y-1">
                 <div className="flex justify-between"><span>Rate</span><span style={MONO}>{price != null ? `1 ${union.sym} = ${fmt(price)} ${quote.sym}` : '—'}</span></div>
+                <div className="flex justify-between items-center"><span>Slippage</span><div className="w-52"><Seg options={[{ id: '0.5', label: '0.5%' }, { id: '1', label: '1%' }, { id: '3', label: '3%' }]} value={slip} onChange={setSlip} /></div></div>
+                <div className="flex justify-between"><span>Min received</span><span style={MONO}>{est ? fmt(est.out * (1 - Number(slip) / 100)) : '—'} {to.sym}</span></div>
                 <div className="flex justify-between"><span>Price impact</span><span style={MONO}>{est?.impact != null ? `${est.impact.toFixed(2)}%` : '—'}</span></div>
               </div>
-              <a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-primary w-full py-3 rounded-xl font-extrabold inline-flex items-center justify-center gap-2"><ExternalLink className="w-4 h-4" /> Swap in {cfg.walletLabel}</a>
-              <button onClick={copy} className="btn-ghost w-full py-2.5 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2">{copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />} Copy swap details</button>
-              <p className="text-[11px] text-zinc-500">Estimates come from the live pool and can move before your wallet submits the trade.</p>
+              <button onClick={doSwap} disabled={!canSwap} className="btn-primary w-full py-3 rounded-xl font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-40"><ArrowLeftRight className="w-4 h-4" /> {!wallet ? 'Connect a wallet' : !codes ? 'No liquidity route' : 'Swap'}</button>
+              <p className="text-[11px] text-zinc-500">Signed locally with your Wallet-page key and submitted straight to {cfg.short}. Estimates move with the pool.</p>
             </div>
           </Panel>
         </div>
@@ -158,6 +232,20 @@ const Trade: React.FC = () => {
           </Panel>
         </div>
       </div>
+      {proc && (
+        <Modal title={proc.done ? (proc.ok ? 'Swap complete' : 'Swap failed') : 'Processing swap'} sub={summary} onClose={() => proc.done && setProc(null)}>
+          <div className="space-y-2 mt-2">
+            {proc.steps.map((st) => (
+              <div key={st.t} className="flex items-center gap-3 rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2.5">
+                {st.s === 'run' ? <Loader2 className="w-4 h-4 text-primary animate-spin" /> : st.s === 'ok' ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : st.s === 'err' ? <XCircle className="w-4 h-4 text-rose-400" /> : <Circle className="w-4 h-4 text-zinc-600" />}
+                <span className={`text-sm ${st.s === 'wait' ? 'text-zinc-500' : 'text-white'}`}>{st.t}</span>
+              </div>))}
+          </div>
+          {proc.msg && <p className={`text-xs mt-3 ${proc.ok ? 'text-emerald-400' : proc.done ? 'text-rose-400' : 'text-zinc-400'}`}>{proc.msg}</p>}
+          {proc.hash && <a href={`${cfg.explorer}/transactions/${proc.hash}`} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1 mt-2"><ExternalLink className="w-3 h-3" /> View on {cfg.explorerLabel}</a>}
+          {proc.done && <button onClick={() => setProc(null)} className="btn-primary w-full mt-4 py-3 rounded-xl font-extrabold">Close</button>}
+        </Modal>
+      )}
     </div>
   );
 };
