@@ -187,7 +187,7 @@ const PoolManager: React.FC<{ wallet: SavedWallet | null; onlyUnion?: boolean }>
               {st.s === 'run' ? <Loader2 className="w-4 h-4 text-primary animate-spin" /> : st.s === 'ok' ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : st.s === 'err' ? <XCircle className="w-4 h-4 text-rose-400" /> : <Circle className="w-4 h-4 text-zinc-600" />}
               <span className={`text-sm ${st.s === 'wait' ? 'text-zinc-500' : 'text-white'}`}>{st.t}</span></div>))}</div>
           {proc.msg && <p className={`text-xs mt-3 ${proc.ok ? 'text-emerald-400' : proc.done ? 'text-rose-400' : 'text-zinc-400'}`}>{proc.msg}</p>}
-          {proc.hash && <a href={`${cfg.explorer}/transactions/${proc.hash}`} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1 mt-2"><ExternalLink className="w-3 h-3" /> View on {cfg.explorerLabel}</a>}
+          {proc.hash && <a href={`${cfg.explorer}/tx/${proc.hash}`} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1 mt-2"><ExternalLink className="w-3 h-3" /> View on {cfg.explorerLabel}</a>}
           {proc.done && <button onClick={() => setProc(null)} className="btn-primary w-full mt-4 py-3 rounded-xl font-extrabold">Close</button>}
         </Modal>
       )}

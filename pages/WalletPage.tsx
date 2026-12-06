@@ -5,6 +5,7 @@ import { codec, decodeAccountID } from 'ripple-address-codec';
 import { useChain } from '../chain/ChainContext';
 import { Hero, Panel, Seg, CopyField, MONO, inputCls, labelCls } from '../components/ui';
 import PoolManager from '../components/PoolManager';
+import ActivityLog from '../components/ActivityLog';
 
 type Algo = 'secp256k1' | 'ed25519';
 interface Saved { seed: string; address: string; algo: Algo; label: string }
@@ -164,6 +165,7 @@ const WalletPage: React.FC = () => {
                 <div className="mt-3"><CopyField value={cfg.unionIssuer} /></div>
               </Panel>
               <PoolManager wallet={w} />
+              <ActivityLog address={w.address} />
             </>
           )}
         </div>
