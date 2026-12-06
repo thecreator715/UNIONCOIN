@@ -141,7 +141,7 @@ export const Hero: React.FC<{ eyebrow: React.ReactNode; title: React.ReactNode; 
         {subtitle && <p className="text-sm lg:text-base text-zinc-400 max-w-2xl leading-snug">{subtitle}</p>}
         {actions && <div className="flex flex-wrap gap-2 pt-1">{actions}</div>}
       </div>
-      {right && <div className="flex items-center gap-4 shrink-0">{right}</div>}
+      {right && <div className="hidden md:flex items-center gap-4 shrink-0">{right}</div>}
     </section>
   );
 

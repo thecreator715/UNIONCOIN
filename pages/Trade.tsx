@@ -1,217 +1,163 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeftRight, ArrowDownUp, ExternalLink, RefreshCw, Droplets, BookOpen, Wallet, Copy, Check } from 'lucide-react';
 import { useChain } from '../chain/ChainContext';
+import { LUMA_TOKENS, UNIONCOIN_HEX, UNION_HEX } from '../chain/config';
+import { Hero, Panel, MONO, inputCls, labelCls } from '../components/ui';
 
-import React, { useState } from 'react';
-import { 
-  ArrowLeftRight, 
-  Grid, 
-  List, 
-  Infinity, 
-  TrendingUp, 
-  ExternalLink, 
-  Zap, 
-  Heart, 
-  Globe, 
-  ShieldCheck,
-  Search,
-  Filter,
-  Wallet,
-  Settings,
-  ChevronRight
-} from 'lucide-react';
+interface Asset { sym: string; issuer?: string; codes: string[] }
 
-interface TradePair {
-  base: string;
-  quote: string;
-  price: string;
-  volume: string;
-  id: string;
-  color: string;
-}
-
-const XRPL_PAIRS: TradePair[] = [
-  { id: 'uc-xrp', base: 'UNIONCOIN', quote: 'XRP', price: '0.0048', volume: '1.2M', color: '#2563eb' },
-  { id: 'uc-love', base: 'UNIONCOIN', quote: 'LOVE', price: '1.2500', volume: '500K', color: '#e11d48' },
-  { id: 'uc-dripped', base: 'UNIONCOIN', quote: 'DRIPPED', price: '0.8500', volume: '2M', color: '#9333ea' },
-  { id: 'uc-usdm', base: 'UNIONCOIN', quote: 'USDM', price: '0.0098', volume: '800K', color: '#06b6d4' },
-];
-
-// LUMA pairs: no invented prices — swaps happen in Starsky against live pools.
-const LUMA_PAIRS: TradePair[] = [
-  { id: 'union-luma', base: 'UNION', quote: 'LUMA', price: '—', volume: '—', color: '#a855f7' },
-  { id: 'union-usd', base: 'UNION', quote: 'USD', price: '—', volume: '—', color: '#06b6d4' },
-  { id: 'union-love', base: 'UNION', quote: 'LOVE', price: '—', volume: '—', color: '#e11d48' },
-  { id: 'union-bonsai', base: 'UNION', quote: 'BONSAI', price: '—', volume: '—', color: '#16a34a' },
-];
+const hex = (s: string) => Array.from(s).map((c) => c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')).join('').padEnd(40, '0');
+const codesFor = (sym: string) => (sym.length === 3 ? [sym, hex(sym)] : [hex(sym), sym]);
+const pf = (v: unknown) => { const n = typeof v === 'string' ? parseFloat(v) : typeof v === 'number' ? v : NaN; return Number.isFinite(n) ? n : null; };
+const amt = (x: any): number | null => (typeof x === 'string' ? Number(x) / 1e6 : x && typeof x === 'object' ? pf(x.value) : null);
+const fmt = (n: number | null, d = 6) => (n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: d }));
 
 const Trade: React.FC = () => {
-  const { cfg, isLuma } = useChain();
-  const TRADE_PAIRS = isLuma ? LUMA_PAIRS : XRPL_PAIRS;
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [search, setSearch] = useState('');
+  const { network, cfg, isLuma, stats, request } = useChain();
+  const union: Asset = useMemo(() => ({ sym: isLuma ? 'UNION' : 'UnionCoin', issuer: cfg.unionIssuer, codes: isLuma ? [UNION_HEX, 'UNION'] : [UNIONCOIN_HEX, 'UnionCoin'] }), [isLuma, cfg]);
+  const native: Asset = useMemo(() => ({ sym: cfg.native, codes: [cfg.native] }), [cfg]);
+  const others: Asset[] = useMemo(() => (isLuma
+    ? LUMA_TOKENS.filter((t) => t.symbol !== 'UNION').map((t) => ({ sym: t.symbol, issuer: t.issuer, codes: codesFor(t.symbol) }))
+    : []), [isLuma]);
+  const quotes = useMemo(() => [native, ...others], [native, others]);
 
-  const filteredPairs = TRADE_PAIRS.filter(p => 
-    p.base.toLowerCase().includes(search.toLowerCase()) || 
-    p.quote.toLowerCase().includes(search.toLowerCase())
-  );
+  const [qi, setQi] = useState(0);
+  const [flip, setFlip] = useState(false);
+  const [amount, setAmount] = useState('100');
+  const [pool, setPool] = useState<{ a: number | null; b: number | null; fee: number | null; state: string }>({ a: null, b: null, fee: null, state: 'idle' });
+  const [book, setBook] = useState<{ asks: any[]; bids: any[] }>({ asks: [], bids: [] });
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => { setQi(0); setFlip(false); }, [network]);
+  const quote = quotes[Math.min(qi, quotes.length - 1)];
+  const from = flip ? quote : union, to = flip ? union : quote;
+
+  const spec = (a: Asset, code: string) => (a.issuer ? { currency: code, issuer: a.issuer } : { currency: a.sym });
+  const load = useCallback(async () => {
+    if (stats.status !== 'online') { setPool({ a: null, b: null, fee: null, state: 'offline' }); setBook({ asks: [], bids: [] }); return; }
+    setBusy(true);
+    let p: any = { a: null, b: null, fee: null, state: 'none' }; let bk = { asks: [] as any[], bids: [] as any[] };
+    for (const qc of quote.codes) {
+      for (const uc of union.codes) {
+        try {
+          const r = await request('amm_info', { asset: spec(union, uc), asset2: spec(quote, qc), ledger_index: 'validated' });
+          const amm = r?.amm; if (!amm) continue;
+          const sides = [amm.amount, amm.amount2];
+          const isU = (x: any) => x && typeof x === 'object' && x.issuer === union.issuer;
+          const u = sides.find(isU), o = sides.find((x) => x !== u);
+          p = { a: amt(u), b: amt(o), fee: amm.trading_fee != null ? Number(amm.trading_fee) / 1000 : null, state: 'ok' };
+          bk = (await orderBook(uc, qc)) || bk; break;
+        } catch { /* try next code pair */ }
+      }
+      if (p.state === 'ok') break;
+    }
+    if (p.state !== 'ok') {
+      for (const qc of quote.codes) for (const uc of union.codes) { const b = await orderBook(uc, qc); if (b && (b.asks.length || b.bids.length)) { bk = b; p.state = 'book'; break; } if (p.state === 'book') break; }
+    }
+    setPool(p); setBook(bk); setBusy(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stats.status, request, quote, union]);
+
+  const orderBook = async (uc: string, qc: string) => {
+    try {
+      const U = spec(union, uc), Q = spec(quote, qc);
+      const [a, b] = await Promise.all([
+        request('book_offers', { taker_gets: U, taker_pays: Q, limit: 8 }),   // asks: selling UNION
+        request('book_offers', { taker_gets: Q, taker_pays: U, limit: 8 }),   // bids: buying UNION
+      ]);
+      const asks = (a?.offers || []).map((o: any) => { const g = amt(o.TakerGets), p = amt(o.TakerPays); return g && p ? { price: p / g, size: g } : null; }).filter(Boolean);
+      const bids = (b?.offers || []).map((o: any) => { const g = amt(o.TakerGets), p = amt(o.TakerPays); return g && p ? { price: g / p, size: p } : null; }).filter(Boolean);
+      return { asks, bids };
+    } catch { return null; }
+  };
+  useEffect(() => { load(); }, [load]);
+
+  const price = pool.a && pool.b ? pool.b / pool.a : (book.asks[0]?.price ?? null); // quote per UNION
+  const n = pf(amount) ?? 0;
+  const est = useMemo(() => {
+    if (!n) return null;
+    if (pool.a && pool.b) {
+      const fee = pool.fee != null ? pool.fee / 100 : 0;
+      const [x, y] = flip ? [pool.b, pool.a] : [pool.a, pool.b];
+      const inn = n * (1 - fee); const out = (y * inn) / (x + inn);
+      const spot = y / x; const impact = (1 - out / (n * spot)) * 100;
+      return { out, impact };
+    }
+    if (price) return { out: flip ? n / price : n * price, impact: null as number | null };
+    return null;
+  }, [n, pool, flip, price]);
+
+  const summary = `Swap ${fmt(n, 4)} ${from.sym} → ${to.sym} on ${cfg.name}`;
+  const copy = () => { navigator.clipboard?.writeText(`${summary}\nUNION issuer: ${cfg.unionIssuer}`); setCopied(true); setTimeout(() => setCopied(false), 1500); };
 
   return (
-    <div className="space-y-12 pb-20">
-      {/* Header Banner */}
-      <div className="relative overflow-hidden rounded-[2rem] p-10 lg:p-10 hero-panel text-white  border border-white/10 group">
-        <div className="absolute top-0 right-0 w-[50rem] h-[50rem] bg-blue-500/10 rounded-full blur-[100px] -mr-40 -mt-40 pointer-events-none"></div>
-        <div className="relative z-10 flex flex-col lg:flex-row justify-between items-center gap-12 text-left">
-          <div className="space-y-6 max-w-2xl">
-            <div className="inline-flex items-center gap-3 px-6 py-2 bg-white/10 rounded-full border border-white/10 backdrop-blur-md text-blue-200 font-extrabold tracking-widest text-xs uppercase ">
-              <ShieldCheck className="w-4 h-4" /> SECURE XRPL LIQUIDITY
+    <div className="space-y-4 pb-10">
+      <Hero eyebrow={<><ArrowLeftRight className="w-3 h-3" /> {cfg.name} DEX</>}
+        title={<>Trade &amp; <span className="gradient-text">Swap</span></>}
+        subtitle={`Swap ${union.sym} against ${quotes.map((q) => q.sym).join(', ')} using live ${cfg.short} pool and order-book data. Swaps are signed in ${cfg.walletLabel}.`}
+        actions={<a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-primary px-5 py-2.5 rounded-xl font-extrabold text-sm inline-flex items-center gap-2"><Wallet className="w-4 h-4" /> Open {cfg.walletLabel}</a>}
+        right={<div className="w-20 h-20 rounded-3xl bg-brand grid place-items-center text-white"><ArrowLeftRight className="w-9 h-9" /></div>} />
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {[['Pair', `${union.sym}/${quote.sym}`], ['Price', price != null ? `${fmt(price)} ${quote.sym}` : '—'], ['Pool fee', pool.fee != null ? `${pool.fee}%` : '—'], ['Pool', pool.state === 'ok' ? `${fmt(pool.a, 0)} / ${fmt(pool.b, 2)}` : pool.state === 'offline' ? 'Node offline' : 'No pool']].map(([k, v]) => (
+          <div key={k} className="surface hairline px-4 py-3"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">{k}</div><div className="text-sm font-semibold text-white mt-1 truncate" style={MONO}>{v}</div></div>
+        ))}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-5">
+        <div className="lg:col-span-2">
+          <Panel title="Swap" icon={<ArrowDownUp className="w-4 h-4 text-primary" />} meta={cfg.short}>
+            <div className="space-y-3">
+              <div className="flex gap-2 flex-wrap">{quotes.map((q, i) => (
+                <button key={q.sym} onClick={() => setQi(i)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${i === qi ? 'text-white border-primary bg-primary/15' : 'text-zinc-400 border-white/10'}`}>{union.sym}/{q.sym}</button>))}</div>
+              <div>
+                <label className={labelCls}>You pay · {from.sym}</label>
+                <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className={inputCls} style={MONO} />
+              </div>
+              <div className="flex justify-center"><button onClick={() => setFlip(!flip)} className="btn-ghost w-10 h-10 rounded-xl grid place-items-center text-white" title="Flip"><ArrowDownUp className="w-4 h-4 text-white" /></button></div>
+              <div>
+                <label className={labelCls}>You receive (est.) · {to.sym}</label>
+                <div className={`${inputCls} font-semibold`} style={MONO}>{est ? fmt(est.out) : '—'}</div>
+              </div>
+              <div className="text-xs text-zinc-500 space-y-1">
+                <div className="flex justify-between"><span>Rate</span><span style={MONO}>{price != null ? `1 ${union.sym} = ${fmt(price)} ${quote.sym}` : '—'}</span></div>
+                <div className="flex justify-between"><span>Price impact</span><span style={MONO}>{est?.impact != null ? `${est.impact.toFixed(2)}%` : '—'}</span></div>
+              </div>
+              <a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-primary w-full py-3 rounded-xl font-extrabold inline-flex items-center justify-center gap-2"><ExternalLink className="w-4 h-4" /> Swap in {cfg.walletLabel}</a>
+              <button onClick={copy} className="btn-ghost w-full py-2.5 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2">{copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />} Copy swap details</button>
+              <p className="text-[11px] text-zinc-500">Estimates come from the live pool and can move before your wallet submits the trade.</p>
             </div>
-            <h2 className="text-5xl lg:text-5xl font-extrabold tracking-tight leading-none text-white">Trade &<br/><span className="text-blue-500">Swap</span> Hub</h2>
-            <p className="text-xl text-zinc-400 font-medium leading-relaxed">
-              Decentralized exchange terminal. Secure your UnionCoin assets and manage liquidity directly on the XRP Ledger.
-            </p>
-          </div>
-          <div className="p-8 glass rounded-[2rem] border border-white/20   transition-transform duration-700  hidden lg:block">
-             <ArrowLeftRight className="w-32 h-32 text-blue-400 drop-shadow-[0_0_40px_rgba(96,165,250,0.5)]" />
-          </div>
+          </Panel>
         </div>
-      </div>
 
-      {/* Wallet Setup Section */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        <a 
-          href={cfg.walletUrl} 
-          target="_blank" 
-          rel="noreferrer"
-          className="glass rounded-[2rem] p-10 border border-blue-500/30 flex items-center justify-between hover:bg-blue-600/10 transition-all group"
-        >
-          <div className="flex items-center gap-6">
-            <div className="p-5 bg-white rounded-3xl ">
-              <Wallet className="w-10 h-10 text-blue-600" />
-            </div>
-            <div className="text-left">
-              <h4 className="text-2xl font-extrabold tracking-tight text-white">Setup {cfg.walletLabel} Wallet</h4>
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Link: {cfg.walletUrl.replace("https://","")}</p>
-            </div>
-          </div>
-          <ExternalLink className="w-8 h-8 text-blue-500 group-hover:translate-x-2 transition-transform" />
-        </a>
+        <div className="lg:col-span-3 space-y-4">
+          <Panel title="Liquidity pool" icon={<Droplets className="w-4 h-4 text-primary" />} meta={busy ? 'Loading' : pool.state === 'ok' ? 'AMM live' : pool.state === 'offline' ? 'Offline' : 'No AMM'}
+            >
+            {pool.state === 'ok' ? (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">{union.sym}</div><div className="text-xl font-extrabold text-white mt-1" style={MONO}>{fmt(pool.a, 2)}</div></div>
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">{quote.sym}</div><div className="text-xl font-extrabold gradient-text mt-1" style={MONO}>{fmt(pool.b, 2)}</div></div>
+              </div>
+            ) : <p className="text-sm text-zinc-500 py-6 text-center">{pool.state === 'offline' ? 'The node is offline, so live pool data can’t load.' : `No ${union.sym}/${quote.sym} AMM pool found on ${cfg.short} yet.`}</p>}
+            <button onClick={load} className="btn-ghost mt-4 px-4 py-2 rounded-xl text-sm font-bold inline-flex items-center gap-2"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} /> Refresh</button>
+          </Panel>
 
-        <button className="glass rounded-[2rem] p-10 border border-emerald-500/30 flex items-center justify-between hover:bg-emerald-600/10 transition-all group">
-          <div className="flex items-center gap-6">
-            <div className="p-5 bg-emerald-500 rounded-3xl ">
-              <Settings className="w-10 h-10 text-white" />
-            </div>
-            <div className="text-left">
-              <h4 className="text-2xl font-extrabold tracking-tight text-white">Setup Trustline</h4>
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Authorize UnionCoin Assets</p>
-            </div>
-          </div>
-          <ChevronRight className="w-8 h-8 text-emerald-500 group-hover:translate-x-2 transition-transform" />
-        </button>
-      </div>
-
-      {/* Controls Bar */}
-      <div className="flex flex-col md:flex-row gap-6 items-center justify-between p-4 glass rounded-[2rem] border border-white/5 ">
-         <div className="relative w-full md:w-96">
-            <Search className="absolute left-6 top-1/2 -translate-y-1/2 text-slate-500 w-5 h-5" />
-            <input 
-              type="text" 
-              placeholder="Search pairs..." 
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-slate-900/60 border border-white/10 rounded-[2rem] py-5 pl-14 pr-6 font-bold text-white outline-none focus:ring-4 focus:ring-blue-500/20 transition-all"
-            />
-         </div>
-         <div className="flex items-center gap-4">
-            <div className="flex bg-slate-900/80 p-1.5 rounded-[1.5rem] border border-white/5">
-               <button 
-                 onClick={() => setViewMode('grid')}
-                 className={`p-3 rounded-xl transition-all ${viewMode === 'grid' ? 'bg-blue-600 text-white shadow-xl' : 'text-slate-500 hover:text-white'}`}
-               >
-                 <Grid className="w-6 h-6" />
-               </button>
-               <button 
-                 onClick={() => setViewMode('list')}
-                 className={`p-3 rounded-xl transition-all ${viewMode === 'list' ? 'bg-blue-600 text-white shadow-xl' : 'text-slate-500 hover:text-white'}`}
-               >
-                 <List className="w-6 h-6" />
-               </button>
-            </div>
-            <button className="flex items-center gap-3 px-8 py-4 glass rounded-[1.5rem] border border-white/10 text-xs font-extrabold uppercase tracking-widest text-white hover:bg-white/5">
-               <Filter className="w-4 h-4" /> Filter
-            </button>
-         </div>
-      </div>
-
-      {/* Pairs Display */}
-      {viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-8">
-           {filteredPairs.map(pair => (
-             <div key={pair.id} className="glass rounded-[2rem] p-10 border border-white/5  flex flex-col justify-between h-auto min-h-[300px] group relative overflow-hidden hover:border-blue-500/40 transition-all">
-                <div className={`absolute -right-20 -top-20 w-64 h-64 rounded-full blur-[80px] opacity-10 group-hover:opacity-20 transition-opacity`} style={{ backgroundColor: pair.color }}></div>
-                
-                <div className="relative z-10 space-y-8 text-left">
-                  <div className="flex justify-between items-start">
-                     <div className="flex -space-x-4">
-                        <div className="w-16 h-16 bg-brand rounded-2xl flex items-center justify-center text-white border-2 border-[#020617] shadow-xl">
-                          <Infinity className="w-8 h-8" />
-                        </div>
-                        <div className="w-16 h-16 bg-slate-800 rounded-2xl flex items-center justify-center text-white border-2 border-[#020617] shadow-xl">
-                          {pair.quote === 'XRP' || pair.quote === 'LUMA' ? <Zap className="w-8 h-8 text-blue-400" /> : pair.quote === 'LOVE' ? <Heart className="w-8 h-8 text-rose-500" /> : <Globe className="w-8 h-8 text-slate-400" />}
-                        </div>
-                     </div>
-                  </div>
-
-                  <div className="space-y-1">
-                     <h4 className="text-3xl font-extrabold tracking-tight text-white">{pair.base}/{pair.quote}</h4>
-                     <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Global Liquid Pair</p>
-                  </div>
+          <Panel title="Order book" icon={<BookOpen className="w-4 h-4 text-primary" />} meta={`${union.sym}/${quote.sym}`}>
+            <div className="grid gap-4 md:grid-cols-2">
+              {([['Asks · selling ' + union.sym, book.asks, 'text-rose-400'], ['Bids · buying ' + union.sym, book.bids, 'text-emerald-400']] as const).map(([t, rows, c]) => (
+                <div key={t}>
+                  <div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500 mb-2">{t}</div>
+                  {rows.length === 0 ? <p className="text-xs text-zinc-600 py-4">No open offers.</p> : (
+                    <div className="space-y-1">{rows.map((r: any, i: number) => (
+                      <div key={i} className="flex justify-between text-xs rounded-lg bg-white/[0.03] px-3 py-1.5" style={MONO}><span className={c}>{fmt(r.price)}</span><span className="text-zinc-300">{fmt(r.size, 2)}</span></div>))}</div>
+                  )}
                 </div>
-
-                <div className="relative z-10 flex gap-4 mt-8">
-                   <button className="flex-1 py-5 bg-white text-blue-950 font-extrabold uppercase tracking-tight text-xl rounded-2xl shadow-xl hover:scale-105 active:scale-95 transition-all">
-                      Swap
-                   </button>
-                   <button className="p-5 glass border border-white/10 rounded-2xl hover:bg-white/5 text-white transition-all">
-                      <TrendingUp className="w-6 h-6" />
-                   </button>
-                </div>
-             </div>
-           ))}
+              ))}
+            </div>
+          </Panel>
         </div>
-      ) : (
-        <div className="glass rounded-[2rem] border border-white/5  overflow-hidden ">
-           <table className="w-full text-left border-collapse">
-              <thead>
-                 <tr className="border-b border-white/5 text-[10px] font-extrabold uppercase tracking-widest text-slate-500">
-                    <th className="p-10">Pair</th>
-                    <th className="p-10 text-right">Action</th>
-                 </tr>
-              </thead>
-              <tbody className="text-white">
-                 {filteredPairs.map(pair => (
-                   <tr key={pair.id} className="border-b border-white/5 hover:bg-white/5 transition-colors group">
-                      <td className="p-10">
-                         <div className="flex items-center gap-4">
-                            <div className="w-10 h-10 bg-blue-600/20 rounded-lg flex items-center justify-center">
-                               <Infinity className="w-5 h-5 text-blue-400" />
-                            </div>
-                            <span className="text-2xl font-extrabold tracking-tight">{pair.base}/{pair.quote}</span>
-                         </div>
-                      </td>
-                      <td className="p-10">
-                         <div className="flex items-center justify-end gap-4">
-                            <button className="px-8 py-3 bg-blue-600 text-white font-extrabold uppercase tracking-tight rounded-xl shadow-lg hover:scale-105 active:scale-95 transition-all">
-                               Swap Now
-                            </button>
-                            <ExternalLink className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors cursor-pointer" />
-                         </div>
-                      </td>
-                   </tr>
-                 ))}
-              </tbody>
-           </table>
-        </div>
-      )}
+      </div>
     </div>
   );
 };

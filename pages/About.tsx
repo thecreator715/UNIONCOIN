@@ -51,7 +51,7 @@ const About: React.FC<{ onNavigate?: Go }> = ({ onNavigate }) => {
   ];
 
   return (
-    <div className="space-y-4 pb-10">
+    <div data-keep-chain className="space-y-4 pb-10">
       <Hero eyebrow={<><InfinityIcon className="w-3 h-3" /> About UnionCoin</>}
         title={<>Feeding the world, <span className="gradient-text">on-chain</span></>}
         subtitle="UnionCoin is a humanitarian blockchain movement: transparent giving, instant aid and a global community of Heroes, running on the XRP Ledger and the LUMA network."
