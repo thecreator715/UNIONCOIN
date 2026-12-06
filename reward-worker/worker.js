@@ -133,12 +133,63 @@ async function claim(env, body) {
   } catch (e) { await env.CLAIMS.delete(key); return out({ ok: false, error: String(e.message || e) }, 502); }
 }
 
+// ---- donation ledger (KV, prefix don:) ----
+const TREASURY = { XRPL: 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M', LUMA: 'LKGEx5eoXpEEofnHpbgyXaMY6oZGBx2wbz' };
+const bad = (m, s = 400) => out({ ok: false, error: m }, s);
+async function bumpAgg(env, rec) {
+  const agg = JSON.parse((await env.CLAIMS.get('agg')) || '{}');
+  const a = ((agg[rec.net] ||= {})[rec.method] ||= {})[rec.status] ||= { n: 0, amount: 0 };
+  a.n += 1; a.amount = Math.round((a.amount + rec.amount) * 1e6) / 1e6;
+  if (rec.recurring) agg[rec.net].recurring = (agg[rec.net].recurring || 0) + 1;
+  agg.updated = Date.now();
+  await env.CLAIMS.put('agg', JSON.stringify(agg));
+}
+async function donate(env, b) {
+  const net = b.network; if (!NET[net]) return bad('bad network');
+  const donor = String(b.donor || ''); if (!/^[A-Za-z0-9_-]{6,64}$/.test(donor)) return bad('bad donor id');
+  const method = b.method; if (method !== 'XRP' && method !== 'PayPal') return bad('bad method');
+  const recurring = !!b.recurring;
+  if (recurring && method !== 'XRP') return bad('Recurring gifts are XRP/LUMA only. PayPal is one-time.');
+  let amount = Number(b.amount);
+  const rec = { id: Math.random().toString(36).slice(2, 10), t: Date.now(), net, donor, method, recurring, planId: b.planId ? String(b.planId).slice(0, 32) : undefined, verified: false, status: method === 'PayPal' ? 'pending' : 'pledged' };
+  const hash = String(b.hash || '').toUpperCase();
+  if (method === 'XRP' && hash) {
+    if (!/^[0-9A-F]{64}$/.test(hash)) return bad('bad transaction hash');
+    if (await env.CLAIMS.get(`donhash:${net}:${hash}`)) return bad('that transaction is already recorded', 409);
+    let t; try { t = await rpc(net, 'tx', { transaction: hash }); } catch { return bad('transaction not found on the ledger yet', 404); }
+    if (!t.validated) return bad('transaction not validated yet', 425);
+    if (t.meta?.TransactionResult !== 'tesSUCCESS' || t.TransactionType !== 'Payment') return bad('not a successful payment', 422);
+    if ((await classic(t.Destination)) !== (await classic(TREASURY[net]))) return bad('payment was not sent to the foundation treasury', 422);
+    const d = t.meta.delivered_amount ?? t.Amount;
+    if (typeof d !== 'string') return bad('only native-coin gifts can be verified', 422);
+    amount = Number(d) / 1e6; rec.verified = true; rec.status = 'confirmed'; rec.hash = hash; rec.from = t.Account;
+    await env.CLAIMS.put(`donhash:${net}:${hash}`, rec.id);
+  }
+  if (!(amount > 0 && amount <= 1e9)) return bad('bad amount');
+  rec.amount = amount;
+  await env.CLAIMS.put(`don:${donor}:${String(rec.t).padStart(13, '0')}:${rec.id}`, JSON.stringify(rec));
+  await bumpAgg(env, rec);
+  return out({ ok: true, record: rec });
+}
+async function listDonations(env, donor) {
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(donor || '')) return bad('bad donor id');
+  const l = await env.CLAIMS.list({ prefix: `don:${donor}:`, limit: 1000 });
+  const keys = l.keys.slice(-100).reverse();
+  const records = (await Promise.all(keys.map((k) => env.CLAIMS.get(k.name)))).filter(Boolean).map((x) => JSON.parse(x));
+  const totals = {};
+  for (const r of records) { const k = `${r.net}:${r.method}:${r.status}`; const x = (totals[k] ||= { n: 0, amount: 0 }); x.n++; x.amount = Math.round((x.amount + r.amount) * 1e6) / 1e6; }
+  return out({ ok: true, records, totals });
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     const u = new URL(req.url);
     if (u.pathname === '/health') return out({ ok: true, wallet: REWARD_WALLET });
     if (u.pathname === '/claim' && req.method === 'POST') { try { return await claim(env, await req.json()); } catch (e) { return out({ ok: false, error: String(e.message || e) }, 500); } }
+    if (u.pathname === '/donation' && req.method === 'POST') { try { return await donate(env, await req.json()); } catch (e) { return bad(String(e.message || e), 500); } }
+    if (u.pathname === '/donations' && req.method === 'GET') { try { return await listDonations(env, u.searchParams.get('donor')); } catch (e) { return bad(String(e.message || e), 500); } }
+    if (u.pathname === '/stats' && req.method === 'GET') return out({ ok: true, stats: JSON.parse((await env.CLAIMS.get('agg')) || '{}') });
     return out({ ok: false, error: 'not found' }, 404);
   },
 };

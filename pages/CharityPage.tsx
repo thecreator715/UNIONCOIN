@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { recordDonation, fetchDonations, donorId, DonationRecord } from '../services/donations';
 import { useChain } from '../chain/ChainContext';
 import { Panel, StatusDot, CopyField } from '../components/ui';
 import { 
@@ -16,7 +17,8 @@ import {
   ArrowUpRight,
   Copy,
   ExternalLink,
-  X
+  X,
+  History
 } from 'lucide-react';
 import { Donation, RecurringDonation, ManualPayment } from '../types';
 
@@ -37,6 +39,20 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
   const [isRecurring, setIsRecurring] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showWalletPopup, setShowWalletPopup] = useState(false);
+  const [txHash, setTxHash] = useState('');
+  const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [records, setRecords] = useState<DonationRecord[] | null>(null);
+  const [recErr, setRecErr] = useState('');
+  const net = cfg.name.includes('LUMA') ? 'LUMA' : 'XRPL';
+
+  const loadRecords = useCallback(() => {
+    fetchDonations().then((r) => { setRecords(r.records); setRecErr(''); }).catch((e) => setRecErr(String(e.message || e)));
+  }, []);
+  useEffect(() => { loadRecords(); }, [loadRecords]);
+
+  const pickMethod = (m: 'PayPal' | 'XRP') => { setSelectedMethod(m); if (m === 'PayPal') setIsRecurring(false); };
+  const pickRecurring = (v: boolean) => { setIsRecurring(v); if (v) setSelectedMethod('XRP'); };
 
   const handleAuthorize = (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,35 +65,36 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
     processDonation();
   };
 
-  const processDonation = () => {
+  const processDonation = async (hash?: string) => {
+    let logged = amount;
+    setBusy(true); setSyncMsg(null);
+    const planId = isRecurring ? Math.random().toString(36).substr(2, 9) : undefined;
+    try {
+      const r = await recordDonation({ network: net, method: selectedMethod, amount, recurring: isRecurring, planId, hash: hash || undefined });
+      logged = r.record.amount;
+      setSyncMsg({ ok: true, text: r.record.verified ? `Verified on the ledger: ${r.record.amount} ${native} received.` : r.record.status === 'pending' ? 'Recorded as pending until the PayPal payment is confirmed.' : 'Pledge recorded. Add the transaction hash after sending to verify it.' });
+      loadRecords();
+    } catch (e: any) {
+      if (hash) { setBusy(false); setSyncMsg({ ok: false, text: `Not recorded: ${e.message || e}` }); return false; }
+      setSyncMsg({ ok: false, text: `Saved on this device only (sync failed: ${e.message || e}).` });
+    }
+    setBusy(false);
     if (isRecurring) {
       const plan: RecurringDonation = {
         id: Math.random().toString(36).substr(2, 9),
         amount,
         frequency: 'monthly',
-        currency: selectedMethod,
+        currency: 'XRP',
         charity: "UnionCoin Foundation",
         startDate: new Date().toLocaleDateString(),
         nextDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(),
         active: true
       };
       onAddRecurring(plan);
-      if (selectedMethod === 'PayPal') {
-        onAddUnprocessed({
-          id: Math.random().toString(36).substr(2, 9),
-          planId: plan.id,
-          amount,
-          charity: "UnionCoin Foundation (Monthly)",
-          payee: PAYPAL_EMAIL,
-          status: 'unprocessed',
-          createdAt: new Date().toLocaleDateString(),
-          method: 'PayPal'
-        });
-      }
     } else {
       onDonate({
         id: Date.now().toString(),
-        amount: amount,
+        amount: logged,
         currency: selectedMethod,
         charity: "UnionCoin Foundation",
         date: new Date().toLocaleDateString()
@@ -99,14 +116,15 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
       const paypalUrl = `https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=${encodeURIComponent(PAYPAL_EMAIL)}&amount=${amount}&currency_code=USD&item_name=UnionCoin%20Foundation%20Donation`;
       window.open(paypalUrl, '_blank');
     }
+    return true;
   };
 
   const copyAddress = () => {
     try { navigator.clipboard.writeText(WALLET_ADDRESS); } catch {}
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-    processDonation();
   };
+  const logSent = async () => { const ok = await processDonation(txHash.trim()); if (ok !== false) { setShowWalletPopup(false); setTxHash(''); } };
 
   const MONO: React.CSSProperties = { fontFamily: "'JetBrains Mono', ui-monospace, monospace" };
   const next = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString();
@@ -144,14 +162,14 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
           <div className="flex flex-col gap-3">
           <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.07]">
             {([[false, 'One-time'], [true, 'Recurring']] as const).map(([v, label]) => (
-              <button key={label} type="button" onClick={() => setIsRecurring(v)}
+              <button key={label} type="button" onClick={() => pickRecurring(v)}
                 className={`py-2 rounded-lg text-sm font-bold transition-all ${isRecurring === v ? 'text-white' : 'text-zinc-400 hover:text-white'}`}
                 style={isRecurring === v ? { background: 'var(--primary-gradient)' } : undefined}>{label}</button>
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
             {([['XRP', native, 'Fast & native', Zap], ['PayPal', 'PayPal', 'Manual fulfilment', Send]] as const).map(([id, label, sub, Icon]) => (
-              <button key={id} type="button" onClick={() => setSelectedMethod(id as 'XRP' | 'PayPal')}
+              <button key={id} type="button" onClick={() => pickMethod(id as 'XRP' | 'PayPal')}
                 className={`rounded-2xl border p-3 flex items-center gap-3 text-left transition-all ${selectedMethod === id ? 'border-primary bg-primary/10 text-white' : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'}`}>
                 <span className={`w-9 h-9 rounded-xl grid place-items-center shrink-0 ${selectedMethod === id ? 'bg-brand text-white' : 'bg-white/[0.06]'}`}><Icon className="w-4 h-4" /></span>
                 <span className="min-w-0"><span className="block text-sm font-bold">{label}</span><span className="block text-[10px] text-zinc-500">{sub}</span></span>
@@ -192,20 +210,50 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
           <div data-keep-chain><CopyField label="Verified ledger address" value={WALLET_ADDRESS} /></div>
           <button onClick={copyAddress}
             className={`w-full py-3 rounded-xl font-bold inline-flex items-center justify-center gap-2 transition-all ${copied ? 'bg-emerald-500 text-white' : 'btn-primary'}`}>
-            {copied ? <CheckCircle2 className="w-4 h-4" /> : <Copy className="w-4 h-4" />}{copied ? 'Address copied' : 'Copy address & log gift'}
+            {copied ? <CheckCircle2 className="w-4 h-4" /> : <Copy className="w-4 h-4" />}{copied ? 'Address copied' : 'Copy address'}
           </button>
+          <button onClick={() => { setSelectedMethod('XRP'); setShowWalletPopup(true); }} className="btn-ghost w-full py-2.5 rounded-xl text-sm font-bold">I sent a gift — log it</button>
           <a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-ghost w-full py-2.5 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2">
             Open {cfg.walletLabel} <ExternalLink className="w-4 h-4" />
           </a>
           </div>
           <ol className="space-y-2 text-sm">
-            {[`Open your ${cfg.walletLabel}`, `Send ${native} to the treasury address`, 'Your gift is logged to your giving activity'].map((t, i) => (
+            {[`Open your ${cfg.walletLabel}`, `Send ${native} to the treasury address`, 'Log it with your transaction hash and it is verified on the ledger'].map((t, i) => (
               <li key={t} className="flex items-center gap-3 rounded-xl bg-white/[0.03] border border-white/[0.05] px-3 py-2 text-zinc-300">
                 <span className="w-6 h-6 rounded-lg bg-brand text-white grid place-items-center text-xs font-bold shrink-0">{i + 1}</span>{t}
               </li>
             ))}
           </ol>
         </div>
+      </Panel>
+
+      {/* ===== Giving record ===== */}
+      <Panel title="Your giving record" icon={<History className="w-4 h-4 text-primary" />} meta="Synced">
+        {syncMsg && !showWalletPopup && <p className={`text-xs mb-3 ${syncMsg.ok ? 'text-emerald-400' : 'text-amber-400'}`}>{syncMsg.text}</p>}
+        {recErr && <p className="text-xs text-amber-400 mb-3">Could not load the synced record: {recErr}</p>}
+        {!records ? <p className="text-sm text-zinc-500 py-6 text-center">{recErr ? '—' : 'Loading…'}</p> : records.length === 0 ? (
+          <p className="text-sm text-zinc-500 py-6 text-center">No gifts recorded yet.</p>
+        ) : (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              {[['Verified', records.filter((r) => r.status === 'confirmed').reduce((a, r) => a + r.amount, 0).toLocaleString(undefined, { maximumFractionDigits: 4 }) + ' ' + native], ['Pending / pledged', String(records.filter((r) => r.status !== 'confirmed').length)], ['Gifts', String(records.length)]].map(([k, v]) => (
+                <div key={k} className="rounded-xl bg-white/[0.04] border border-white/[0.07] px-3 py-2"><div className="text-[10px] tracking-[0.12em] uppercase text-zinc-500">{k}</div><div className="text-white font-semibold" style={MONO}>{v}</div></div>
+              ))}
+            </div>
+            <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] overflow-hidden">
+              {records.slice(0, 12).map((r) => (
+                <div key={r.id} className="flex items-center gap-3 px-3 py-2 text-xs">
+                  <span className="text-zinc-500 w-24 shrink-0">{new Date(r.t).toLocaleDateString()}</span>
+                  <span className="text-white font-semibold" style={MONO}>{r.amount.toLocaleString(undefined, { maximumFractionDigits: 4 })} {r.method === 'PayPal' ? 'USD' : r.net === 'LUMA' ? 'LUMA' : 'XRP'}</span>
+                  <span className="text-zinc-400">{r.method}{r.recurring ? ' · monthly' : ''}</span>
+                  <span className={`ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${r.status === 'confirmed' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>{r.status}</span>
+                  {r.hash && <a href={`${cfg.explorer}/tx/${r.hash}`} target="_blank" rel="noreferrer" className="text-primary"><ExternalLink className="w-3.5 h-3.5" /></a>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <p className="text-[10px] text-zinc-500 mt-3">Kept by the donation Worker under donor ID <span style={MONO}>{donorId()}</span>. Confirmed means the payment to the treasury was verified on the ledger.</p>
       </Panel>
 
       {/* ===== Notes ===== */}
@@ -217,11 +265,11 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
           </div>
           <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3">
             <p className="flex items-center gap-2 text-white font-bold text-sm mb-1"><RefreshCcw className="w-4 h-4 text-primary" /> Recurring gifts</p>
-            <p className="text-xs text-zinc-400 leading-relaxed">Monthly plans are tracked on the Monthly Donations page where you can pause or review them.</p>
+            <p className="text-xs text-zinc-400 leading-relaxed">Recurring gifts are XRP/LUMA only. Monthly plans are tracked on the Monthly Donations page.</p>
           </div>
           <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3">
             <p className="flex items-center gap-2 text-white font-bold text-sm mb-1"><Send className="w-4 h-4 text-primary" /> PayPal gifts</p>
-            <p className="text-xs text-zinc-400 leading-relaxed">PayPal opens in a new tab and is fulfilled manually; the gift is logged as unprocessed until confirmed.</p>
+            <p className="text-xs text-zinc-400 leading-relaxed">PayPal is one-time only. It opens in a new tab and is fulfilled manually; the gift stays pending until confirmed.</p>
           </div>
         </div>
       </Panel>
@@ -239,7 +287,14 @@ const CharityPage: React.FC<Props> = ({ onDonate, onAddRecurring, onAddUnprocess
             <button onClick={copyAddress} className={`w-full py-3 rounded-xl font-bold inline-flex items-center justify-center gap-2 ${copied ? 'bg-emerald-500 text-white' : 'btn-primary'}`}>
               {copied ? <CheckCircle2 className="w-5 h-5" /> : <Copy className="w-5 h-5" />}{copied ? 'Address copied' : 'Copy address'}
             </button>
-            <p className="text-[10px] text-zinc-500 text-center">Authorized deployments are logged in the impact stream instantly.</p>
+            <div className="space-y-2">
+              <label className="text-[10px] font-extrabold tracking-[0.14em] uppercase text-zinc-500">After sending: transaction hash (optional, verifies the gift)</label>
+              <input value={txHash} onChange={(e) => setTxHash(e.target.value)} placeholder="64-character transaction hash" spellCheck={false}
+                className="w-full rounded-xl bg-white/[0.04] border border-white/10 py-2.5 px-3 text-xs text-white outline-none focus:border-primary" style={MONO} />
+              <button onClick={logSent} disabled={busy} className="btn-primary w-full py-3 rounded-xl font-extrabold disabled:opacity-50">{busy ? 'Checking the ledger…' : txHash.trim() ? 'Verify & log gift' : `Log ${amount} ${native} pledge`}</button>
+              {syncMsg && <p className={`text-xs ${syncMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>{syncMsg.text}</p>}
+            </div>
+            <p className="text-[10px] text-zinc-500 text-center">Without a hash the gift is recorded as a pledge, not as received funds.</p>
           </div>
         </div>
       )}
