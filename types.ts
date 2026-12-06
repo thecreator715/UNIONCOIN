@@ -99,6 +99,6 @@ export interface AppState {
   unprocessedPayments: ManualPayment[];
   events: CharityEvent[];
   theme: Theme;
-  currentPage: 'dashboard' | 'charity' | 'volunteer' | 'tokens' | 'badges' | 'recurring' | 'events' | 'event-profile' | 'about' | 'help-me' | 'trade' | 'wallet' | 'portfolio' | 'docs' | 'goals' | 'network' | 'luma-network';
+  currentPage: 'dashboard' | 'charity' | 'volunteer' | 'tokens' | 'badges' | 'recurring' | 'events' | 'event-profile' | 'about' | 'help-me' | 'trade' | 'wallet' | 'portfolio' | 'docs' | 'goals' | 'fundme' | 'network' | 'luma-network';
   selectedEventId?: string;
 }
