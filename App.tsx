@@ -92,6 +92,7 @@ const App: React.FC = () => {
   });
 
   useEffect(() => { try { localStorage.setItem('unioncoin_state_v12', JSON.stringify(state)); } catch {} }, [state]);
+  useEffect(() => { if (location.hash.startsWith('#fundme=')) setState((p) => ({ ...p, currentPage: 'fundme' })); }, []);
   useEffect(() => { if (editingName) nameRef.current?.focus(); }, [editingName]);
   useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [state.currentPage]);
 
